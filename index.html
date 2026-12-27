@@ -902,17 +902,23 @@
       matchers.push({ cat: 'govid', re: /\b\d{6}-[1-4]\d{6}\b/g });
     }
     if (state.enabledCats.phone) {
-      matchers.push({ cat: 'phone', re: /\b01[016789]-\d{3,4}-\d{4}\b/g });
+      matchers.push({ cat: 'phone', re: /(?:\+82[\s.-]?0?1[016789][\s.-]?\d{3,4}[\s.-]?\d{4})\b/g });
+      matchers.push({ cat: 'phone', re: /\b01[016789](?:[\s.-]?\d{3,4}[\s.-]?\d{4})\b/g });
       matchers.push({ cat: 'phone', re: /(?:\+\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/g });
     }
     if (state.enabledCats.ip) {
       matchers.push({ cat: 'ip', re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g });
     }
     if (state.enabledCats.money) {
-      matchers.push({ cat: 'money', re: /(?:\$|€|£|₩)\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?(?:[KMBkmb])?|\b\d{1,3}(?:,\d{3})+(?:원|만원|억원)\b/g });
+      matchers.push({ cat: 'money', re: /(?:\$|€|£|₩)\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?:[KMBkmb])?|\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?:원|만원|억원)(?!\w)/g });
     }
     if (state.enabledCats.custom && state.customTerms.length > 0) {
-      const pattern = state.customTerms.map(escapeRegex).join('|');
+      const pattern = state.customTerms.map(function (t) {
+        const esc = escapeRegex(t);
+        const left = /^[A-Za-z0-9_]/.test(t) ? '\\b' : '';
+        const right = /[A-Za-z0-9_]$/.test(t) ? '\\b' : '';
+        return left + esc + right;
+      }).join('|');
       matchers.push({ cat: 'custom', re: new RegExp(pattern, 'gi') });
     }
     return matchers;
@@ -954,7 +960,7 @@
           m.re.lastIndex++;
           continue;
         }
-        const normKey = m.cat === 'custom' ? val.toLowerCase() : val;
+        const normKey = val;
         if (state.ignoredOriginals[normKey]) continue;
         spans.push({
           start: match.index,
