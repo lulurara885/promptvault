@@ -22,9 +22,16 @@ get('categoryBar').appendChild(new Element());
 const document = { getElementById: get, createElement: () => new Element(), body:new Element() };
 class FileReader {
   abort() {} // Let a queued completion fire even after cancellation.
+  readAsArrayBuffer(file) {
+    file.finish = () => {
+      this.result = typeof file.data === 'string' ? new TextEncoder().encode(file.data).buffer : file.data;
+      this.onload();
+    };
+    file.fail = () => this.onerror();
+  }
   readAsText(file) { file.finish = () => { this.result=file.data; this.onload(); }; }
 }
-const ctx = {document, FileReader, clearTimeout(){}, setTimeout(){}};
+const ctx = {document, FileReader, TextDecoder, clearTimeout(){}, setTimeout(){}};
 vm.runInNewContext(script, ctx, {timeout:2000});
 const click = id => get(id).click();
 const fill = (id, value) => {get(id).value=value; get(id).listeners.input?.();};
@@ -127,10 +134,13 @@ test('old alias exports preserve longer unknown numbers and literal dollar signs
 test('duplicate or empty placeholders leave the active map unchanged', () => {
   scrub('a@example.org');
   const item = {placeholder:'[EMAIL_1]',original:'bad'};
-  importMap([item,item]);
-  assert.equal(restore('[EMAIL_1]'), 'a@example.org');
-  importMap([{placeholder:'', original:'bad'}]);
-  assert.equal(restore('[EMAIL_1]'), 'a@example.org');
+  for (const invalid of [[item,item], [{placeholder:'', original:'bad'}]]) {
+    importMap(invalid);
+    assert.equal(restore('[EMAIL_1]'), '');
+    assert.equal(get('btnCopyRestored').disabled, true);
+    click('btnUseMap');
+    assert.equal(val('restoredOutput'), 'a@example.org');
+  }
 });
 
 test('wipe cancels queued file callbacks, clears file inputs and resets blur', () => {
@@ -580,3 +590,152 @@ if (process.env.PV_SEED) {
     }
   });
 }
+
+test('a reply arriving after copy and recipient change requires map review', async () => {
+  ctx.navigator = {clipboard:{writeText: async () => {}}};
+  scrub('alice@example.org');
+  click('btnCopySafe');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(scrub('bob@example.org'), '[EMAIL_1]');
+  assert.equal(restore('To [EMAIL_1]'), '');
+  assert.equal(get('btnCopyRestored').disabled, true);
+  click('btnUseMap');
+  assert.equal(val('restoredOutput'), 'To bob@example.org');
+  ctx.navigator = {};
+});
+
+test('native copy protects delayed replies after clear and another file load', () => {
+  scrub('a@example.org');
+  get('safeOutput').listeners.copy();
+  click('btnClearInput');
+  select('rawFileInput', 'b@example.org')();
+  assert.equal(restore('[EMAIL_1]'), '');
+  click('btnClearReply');
+  get('safeOutput').listeners.copy();
+  assert.equal(restore('[EMAIL_1]'), 'b@example.org');
+});
+
+test('a late clipboard completion cannot authorize a different map with identical tags', async () => {
+  let complete;
+  ctx.navigator = {clipboard:{writeText: () => new Promise(resolve => { complete = resolve; })}};
+  scrub('a@example.org');
+  click('btnCopySafe');
+  scrub('b@example.org');
+  complete();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(restore('[EMAIL_1]'), '');
+  ctx.navigator = {};
+});
+
+test('copy, edit prose and wipe do not cause unnecessary review for unchanged or cleared maps', () => {
+  scrub('a@example.org');
+  get('safeOutput').listeners.copy();
+  scrub('CC a@example.org');
+  assert.equal(restore('To [EMAIL_1]'), 'To a@example.org');
+  click('btnWipeAll');
+  scrub('b@example.org');
+  assert.equal(restore('To [EMAIL_1]'), 'To b@example.org');
+});
+
+test('changed tags are flagged and left intact; known literal tags stay literal', () => {
+  scrub('Keep [EMAIL_1] literal. Contact demo@example.org.');
+  for (const changed of ['[EMAIL_3]', '[email_2]', '[EMAIL\\_2]', '[EMAIL 2]', '[EMAIL-2]']) {
+    assert.equal(restore('[EMAIL_1] [EMAIL_2] ' + changed), '[EMAIL_1] demo@example.org ' + changed);
+    assert.match(get('restoreStats').firstChild.textContent, /1 unmatched tag/);
+    assert.match(get('restoreStats').firstChild.className, /warn/);
+  }
+  restore('[EMAIL_1] [EMAIL_2]');
+  assert.doesNotMatch(get('restoreStats').firstChild.textContent, /unmatched/);
+});
+
+test('pending and failed reads never expose values from an unrelated previous map', () => {
+  scrub('first@example.org');
+  const finish = select('vaultFileInput', 'not JSON');
+  assert.equal(restore('To [EMAIL_1]'), '');
+  finish();
+  assert.equal(val('restoredOutput'), '');
+  assert.equal(get('btnCopyRestored').disabled, true);
+  assert.equal(get('btnExportVault').disabled, true);
+  click('btnUseMap');
+  assert.equal(val('restoredOutput'), 'To first@example.org');
+  assert.equal(get('btnExportVault').disabled, false);
+});
+
+test('reveal setting is scoped to the current set of originals', () => {
+  scrub('a@example.org');
+  const cell = () => get('vaultTableBody').firstChild.children[1];
+  click('btnToggleBlur');
+  assert.doesNotMatch(cell().className, /blurred/);
+  select('rawFileInput', 'b@example.org')();
+  assert.match(cell().className, /blurred/);
+  click('btnToggleBlur');
+  importMap([{placeholder:'[EMAIL_1]',original:'c@example.org'}]);
+  assert.match(cell().className, /blurred/);
+  assert.equal(get('btnToggleBlur').textContent, 'Reveal Originals');
+});
+
+test('malformed UTF-8 and binary files leave the previously loaded document unchanged', () => {
+  scrub('original@example.org');
+  for (const data of [new Uint8Array([0xc3,0x28]), new Uint8Array([80,75,0,65])]) {
+    select('rawFileInput', data)();
+    assert.equal(val('rawInput'), 'original@example.org');
+    assert.match(get('toast').textContent, /not loaded/);
+  }
+});
+
+test('UTF-8 BOM and both UTF-16 byte orders preserve Korean text on import', () => {
+  const raw = '문의 demo@example.org';
+  const little = Buffer.from('\uFEFF' + raw, 'utf16le');
+  for (const data of [Buffer.from('\uFEFF' + raw), little, Buffer.from(little).swap16()]) {
+    click('btnWipeAll');
+    select('rawFileInput', data)();
+    assert.equal(val('rawInput'), raw);
+    assert.equal(val('safeOutput'), '문의 [EMAIL_1]');
+  }
+  const map = JSON.stringify({entries:[{original:'가명 테스트',placeholder:'[ENTITY_1]'}]});
+  select('vaultFileInput', Buffer.from('\uFEFF' + map, 'utf16le'))();
+  assert.equal(restore('[ENTITY_1]'), '가명 테스트');
+});
+
+test('late read error from an older file cannot revert a newer successful import', () => {
+  select('vaultFileInput', 'previous');
+  const fail = get('vaultFileInput').files[0].fail;
+  importMap([{original:'latest', placeholder:'[ENTITY_1]'}]);
+  fail();
+  assert.equal(restore('[ENTITY_1]'), 'latest');
+  assert.equal(get('btnCopyRestored').disabled, false);
+});
+
+test('a failed text load cannot restore a new reply using stale data after a settings change', () => {
+  scrub('previous@example.org');
+  select('rawFileInput', 'unreadable');
+  restore('[EMAIL_1]');
+  get('rawFileInput').files[0].fail();
+  assert.equal(val('restoredOutput'), '');
+  click('modeTag');
+  click('btnResetIgnored');
+  assert.equal(val('restoredOutput'), '');
+  assert.equal(get('btnCopyRestored').disabled, true);
+  click('btnUseMap');
+  assert.equal(val('restoredOutput'), 'previous@example.org');
+});
+
+test('after import failure the user can keep the map without inventing a reply', () => {
+  scrub('previous@example.org');
+  select('vaultFileInput', '{')();
+  assert.equal(get('btnUseMap').hidden, false);
+  assert.equal(get('btnUseMap').textContent, 'Keep current map');
+  click('btnUseMap');
+  assert.equal(get('btnExportVault').disabled, false);
+  assert.equal(get('btnSimReply').disabled, false);
+  assert.equal(get('btnCopyRestored').disabled, true);
+});
+
+test('a manual copy during file loading is remembered after the new document arrives', () => {
+  scrub('previous@example.org');
+  const finish = select('rawFileInput', 'new@example.org');
+  get('safeOutput').listeners.copy();
+  finish();
+  assert.equal(restore('[EMAIL_1]'), '');
+  assert.equal(get('btnUseMap').textContent, 'Restore with current map');
+});

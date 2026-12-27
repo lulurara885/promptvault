@@ -779,6 +779,8 @@
     imported: false,
     importFailed: false,
     replyNeedsReview: false,
+    promptCopied: false,
+    copiedMapChanged: false,
     enabledCats: Object.create(null),
     customTerms: [],
     ignoredOriginals: Object.create(null),
@@ -826,6 +828,12 @@
     }, 2200);
   }
 
+  // Retain only flags, never an extra copy of the original document.
+  function notePromptCopy() {
+    state.promptCopied = true;
+    state.copiedMapChanged = false;
+  }
+
   let copyRequest = 0;
   function copyText(output, button, label) {
     if (button.disabled || pendingReader) return;
@@ -836,31 +844,37 @@
       showToast('Nothing to copy yet.');
       return;
     }
+    const prompt = output === el.safeOutput;
+    // Protect the interval while the clipboard operation is still pending.
+    if (prompt) state.promptCopied = true;
+    function done(copied) {
+      if (!current()) return;
+      if (prompt && copied) notePromptCopy();
+      showToast(copied ? label + ' copied.' : 'Copy failed — select and press Ctrl/Cmd+C.');
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () {
-        if (current()) showToast(label + ' copied.');
-      }).catch(function () {
-        if (current()) fallbackCopy(text, label);
+      navigator.clipboard.writeText(text).then(() => done(true)).catch(function () {
+        if (current()) done(fallbackCopy(text));
       });
     } else {
-      fallbackCopy(text, label);
+      done(fallbackCopy(text));
     }
   }
 
-  function fallbackCopy(text, label) {
+  function fallbackCopy(text) {
     const ta = document.createElement('textarea');
     ta.value = text;
     ta.style.position = 'fixed';
     ta.style.opacity = '0';
     document.body.appendChild(ta);
-    ta.select();
     try {
-      const copied = document.execCommand('copy');
-      showToast(copied ? label + ' copied.' : 'Copy failed — select and press Ctrl/Cmd+C.');
+      ta.select();
+      return document.execCommand('copy');
     } catch (e) {
-      showToast('Copy failed — select and press Ctrl/Cmd+C.');
+      return false;
+    } finally {
+      document.body.removeChild(ta);
     }
-    document.body.removeChild(ta);
   }
 
   function escapeRegex(str) {
@@ -976,15 +990,23 @@
     return '[' + cat.tag + '_' + idx + ']';
   }
 
-  // Never silently apply a replacement map to a reply already on screen.
+  // The reply may already be visible, or still being generated elsewhere.
   function replaceEntries(entries) {
-    if (el.aiReplyInput.value && !state.replyNeedsReview) {
-      const changed = state.entries.length !== entries.length || entries.some((entry, i) =>
-        entry.placeholder !== state.entries[i].placeholder ||
-        entry.original !== state.entries[i].original);
-      if (changed) state.replyNeedsReview = true;
+    const changed = state.entries.length !== entries.length || entries.some((entry, i) =>
+      entry.placeholder !== state.entries[i].placeholder ||
+      entry.original !== state.entries[i].original);
+    if (changed) {
+      ++copyRequest;
+      if (el.aiReplyInput.value) state.replyNeedsReview = true;
+      if (state.promptCopied) state.copiedMapChanged = true;
+      hideOriginals();
     }
     state.entries = entries;
+  }
+
+  function hideOriginals() {
+    state.revealOriginals = false;
+    el.btnToggleBlur.textContent = 'Reveal Originals';
   }
 
   function isPrivateMap(text) {
@@ -1018,7 +1040,6 @@
   }
 
   function updatePrompt() {
-    state.importFailed = false;
     setImported(false);
     el.safeOutput.placeholder = promptHint;
     const raw = el.rawInput.value || '';
@@ -1305,22 +1326,33 @@
     return {restored, totalRestored};
   }
 
-  function runRestore() {
+  function runRestore(simulated = false) {
     const reply = el.aiReplyInput.value || '';
+    const paused = !!pendingReader || state.importFailed;
+    document.getElementById('btnExportVault').disabled = paused;
+    document.getElementById('btnSimReply').disabled = paused;
     while (el.restoreStats.firstChild) el.restoreStats.removeChild(el.restoreStats.firstChild);
 
     el.restoredOutput.value = '';
     el.copyRestored.disabled = true;
     el.useMap.hidden = true;
+    if (pendingReader) {
+      addNotice(el.restoreStats, 'Reading file. Restoration paused.');
+      return;
+    }
     if (isPrivateMap(reply)) {
       addNotice(el.restoreStats, 'Private map blocked. Use Import Map.');
       return;
     }
     if (!reply) state.replyNeedsReview = false;
-    el.useMap.hidden = !state.replyNeedsReview || !state.entries.length;
-    el.copyRestored.disabled = !!pendingReader || state.replyNeedsReview || !reply;
-    if (state.replyNeedsReview) {
-      addNotice(el.restoreStats, 'Map changed. Check the reply before restoring.');
+    if (reply && state.copiedMapChanged && !simulated) state.replyNeedsReview = true;
+    if (state.importFailed || state.replyNeedsReview) {
+      el.useMap.hidden = !state.entries.length;
+      el.useMap.textContent = reply ? 'Restore with current map' : 'Keep current map';
+      const message = state.importFailed
+        ? 'Import failed. Verify the previous map before restoring.'
+        : 'Map changed. Check the reply before restoring.';
+      addNotice(el.restoreStats, message);
       return;
     }
 
@@ -1341,24 +1373,28 @@
       return;
     }
     const {restored, totalRestored} = result;
+    el.copyRestored.disabled = false;
     el.restoredOutput.value = restored;
     const badge = document.createElement('span');
-    badge.className = 'mini-badge ' + (totalRestored > 0 ? 'ok' : 'warn');
-    badge.textContent = totalRestored > 0
-      ? totalRestored + ' placeholders restored to real values'
-      : '0 matching placeholders found in reply';
+    // Flag stale or reformatted tokens without guessing which person they mean.
+    // Inspect the reply, never the substituted originals.
+    const known = new Set(state.entries.map(e => e.placeholder));
+    const pattern = /\[\s*(?:alias[ _-])?(?:email|phone|secret|id|acct|ip|amount|entity)(?:\\?_|[ -])+\d+\s*\]/gi;
+    const literal = new Set(state.imported ? [] : el.rawInput.value.match(pattern) || []);
+    const unresolved = (reply.match(pattern) || []).filter(t => !known.has(t) && !literal.has(t));
+    badge.className = 'mini-badge ' + (totalRestored && !unresolved.length ? 'ok' : 'warn');
+    badge.textContent = unresolved.length
+      ? totalRestored + ' restored. Check ' + unresolved.length + (unresolved.length === 1 ? ' unmatched tag.' : ' unmatched tags.')
+      : totalRestored ? totalRestored + ' restored' : '0 matching placeholders found in reply';
     el.restoreStats.appendChild(badge);
-    if (state.importFailed) {
-      el.copyRestored.disabled = true;
-      el.useMap.hidden = !state.entries.length;
-      addNotice(el.restoreStats, 'Import failed. Previous map still active. Check before copying.');
-    }
   }
 
   function loadPreset(key) {
     const p = PRESETS[key];
     if (!p) return;
     cancelPendingRead();
+    state.importFailed = false;
+    hideOriginals();
     state.lastPresetKey = key;
     state.ignoredOriginals = Object.create(null);
     el.customTermsInput.value = p.custom;
@@ -1370,6 +1406,7 @@
   }
 
   function simulateReply() {
+    if (pendingReader || state.importFailed) return;
     if (state.entries.length === 0) {
       showToast('Scrub some text first.');
       return;
@@ -1392,12 +1429,12 @@
     }
     state.replyNeedsReview = false;
     el.aiReplyInput.value = reply;
-    runRestore();
+    runRestore(true);
     showToast('Simulated AI reply restored locally.');
   }
 
   function exportVaultJson() {
-    if (pendingReader) return;
+    if (pendingReader || state.importFailed) return;
     if (state.entries.length === 0) {
       showToast('Vault is empty.');
       return;
@@ -1428,35 +1465,51 @@
   function cancelPendingRead() {
     const reader = pendingReader;
     pendingReader = null;
-    document.getElementById('btnExportVault').disabled = false;
     if (reader) reader.abort();
   }
 
-  function readFile(file, onText, isImport = false) {
+  function decodeFile(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+    const text = new TextDecoder(encoding, {fatal: true}).decode(bytes);
+    if (text.includes('\0')) throw new Error('Binary data');
+    return text;
+  }
+
+  function readFile(file, onText) {
     if (!file) return;
     cancelPendingRead();
     const reader = new FileReader();
     pendingReader = reader;
-    document.getElementById('btnExportVault').disabled = true;
     ++copyRequest;
-    el.copySafe.disabled = el.copyRestored.disabled = true;
+    el.copySafe.disabled = true;
+    runRestore();
+    function finish() {
+      pendingReader = null;
+      el.copySafe.disabled = !el.safeOutput.value;
+    }
+    function fail(message) {
+      if (reader !== pendingReader) return;
+      finish();
+      state.importFailed = true;
+      runRestore();
+      showToast(message);
+    }
     reader.onload = function () {
       if (reader !== pendingReader) return;
-      pendingReader = null;
-      document.getElementById('btnExportVault').disabled = false;
-      el.copySafe.disabled = !el.safeOutput.value;
-      onText(String(reader.result || ''));
+      let text;
+      try {
+        text = decodeFile(reader.result);
+      } catch (error) {
+        fail('File not loaded. Use UTF-8 text or UTF-16 with a BOM.');
+        return;
+      }
+      finish();
+      onText(text);
     };
-    reader.onerror = function () {
-      if (reader !== pendingReader) return;
-      pendingReader = null;
-      document.getElementById('btnExportVault').disabled = false;
-      el.copySafe.disabled = !el.safeOutput.value;
-      if (isImport) state.importFailed = true;
-      runRestore();
-      showToast('Could not read the selected file. Previous data retained.');
-    };
-    reader.readAsText(file);
+    reader.onerror = () => fail('Could not read the selected file. Previous data retained.');
+    reader.readAsArrayBuffer(file);
   }
 
   function importVaultJson(file) {
@@ -1480,6 +1533,7 @@
         });
         if (el.aiReplyInput.value) restoreText(el.aiReplyInput.value, entries);
         state.importFailed = false;
+        hideOriginals();
         replaceEntries(entries);
         state.lastPresetKey = null;
         state.ignoredOriginals = Object.create(null);
@@ -1503,18 +1557,20 @@
         runRestore();
         showToast('Invalid vault JSON or duplicate placeholders.');
       }
-    }, true);
+    });
   }
 
   // Exclusions are scoped to the exact input that the user reviewed.
   function rawChanged() {
     cancelPendingRead();
+    state.importFailed = false;
     state.ignoredOriginals = Object.create(null);
     runScrub();
   }
 
   function readRawFile(file) {
     readFile(file, function (text) {
+      hideOriginals();
       el.rawInput.value = text;
       rawChanged();
       showToast('Loaded ' + file.name + ' locally.');
@@ -1549,9 +1605,11 @@
   });
 
   el.rawInput.addEventListener('input', rawChanged);
-  el.aiReplyInput.addEventListener('input', runRestore);
+  el.aiReplyInput.addEventListener('input', () => runRestore());
   el.useMap.addEventListener('click', function () {
+    if (pendingReader) return;
     state.importFailed = false;
+    state.copiedMapChanged = false;
     state.replyNeedsReview = false;
     runRestore();
   });
@@ -1574,6 +1632,10 @@
     }
   });
 
+  el.safeOutput.addEventListener('copy', function () {
+    // Keyboard copy still works on a read-only field while a file loads.
+    if (el.safeOutput.value) notePromptCopy();
+  });
   el.copySafe.addEventListener('click', function () {
     copyText(el.safeOutput, el.copySafe, 'Safe prompt');
   });
@@ -1612,8 +1674,10 @@
     state.customTerms = [];
     state.ignoredOriginals = Object.create(null);
     state.lastPresetKey = null;
-    state.revealOriginals = false;
-    el.btnToggleBlur.textContent = 'Reveal Originals';
+    state.promptCopied = false;
+    state.importFailed = false;
+    state.copiedMapChanged = false;
+    hideOriginals();
     ++copyRequest;
     el.rawFileInput.value = '';
     el.vaultFileInput.value = '';
