@@ -852,13 +852,18 @@
       if (prompt && copied) notePromptCopy();
       showToast(copied ? label + ' copied.' : 'Copy failed — select and press Ctrl/Cmd+C.');
     }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(() => done(true)).catch(function () {
-        if (current()) done(fallbackCopy(text));
-      });
-    } else {
-      done(fallbackCopy(text));
+    function fallback() {
+      if (current()) done(fallbackCopy(text));
     }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => done(true), fallback);
+        return;
+      }
+    } catch (_) {
+      // Clipboard access may throw before returning a promise.
+    }
+    fallback();
   }
 
   function fallbackCopy(text) {
@@ -952,7 +957,7 @@
     }
     if (state.enabledCats.phone) {
       // International Korean numbers may include a parenthesized trunk prefix.
-      matchers.push({ cat: 'phone', re: /(?:\b0|\(0|\+82[ .-]{0,2}(?:\(0\)[ .-]{0,2}|0)?)(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70)(?:\)[ .-]{0,2}|[ .-]{0,2})\d{3,4}[ .-]{0,2}\d{4}\b/g });
+      matchers.push({ cat: 'phone', re: /(?:\b0|\(0(?=\d{1,2}\))|\+82[ .-]{0,2}(?:\(0\)[ .-]{0,2}|0)?)(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70)(?:\)[ .-]{0,2}|[ .-]{0,2})\d{3,4}[ .-]{0,2}\d{4}\b/g });
       matchers.push({ cat: 'phone', re: /\+(?:[1-9]\d{7,14}|44[ .-]?\d{2}[ .-]?\d{4}[ .-]?\d{4})\b/g });
       matchers.push({ cat: 'phone', re: /(?:\+\d{1,3}[ .-]?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])|\(\d{3}\)[ .-]?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g });
     }
@@ -1009,17 +1014,14 @@
     el.btnToggleBlur.textContent = 'Reveal Originals';
   }
 
+  const formatting = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
   function isPrivateMap(text) {
+    if (!text.includes('"')) return false;
+    text = text.replace(formatting, '');
     if (/"schema"\s*:\s*"promptvault\\?\/v\d+"/.test(text)) return true;
-    // Older maps can lack the schema marker. Match the shape accepted by Import Map.
-    if (!text.includes('"entries"') || !text.includes('"placeholder"')) return false;
-    try {
-      const parsed = JSON.parse(text);
-      return Array.isArray(parsed?.entries) && parsed.entries.some(e =>
-        typeof e?.original === 'string' && typeof e.placeholder === 'string');
-    } catch (_) {
-      return false;
-    }
+    // Legacy exports may be pasted inside an explanation or a Markdown fence.
+    return /"entries"\s*:\s*\[/.test(text) &&
+      /"placeholder"\s*:\s*"/.test(text) && /"original"\s*:\s*"/.test(text);
   }
 
   const promptHint = el.safeOutput.placeholder;
@@ -1066,39 +1068,59 @@
     }
 
     const matchers = buildMatchers();
-    // Each substitution is one UTF-16 unit. Slice the untouched source
-    // when storing originals, so typography and spaces round-trip exactly.
-    const standardText = raw.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
-    const numericText = standardText.replace(/￦/g, '₩').replace(/[\u00a0\u2007\u2009\u202f\u3000]/g, ' ')
-      .replace(/[\u2010-\u2014\u2212]/g, '-');
     const spans = [];
+    // Keep the normal scan too: an invisible separator may divide two fields.
+    // Only the second scan omits formatting characters. Map each match back
+    // to the original UTF-16 offsets, including hidden characters inside it.
+    scan(raw);
+    if (raw.search(formatting) !== -1) {
+      const positions = new Uint32Array(raw.length);
+      let cursor = 0, written = 0;
+      const compact = raw.replace(formatting, (_, at) => {
+        while (cursor < at) positions[written++] = cursor++;
+        cursor++;
+        return '';
+      });
+      while (cursor < raw.length) positions[written++] = cursor++;
+      scan(compact, positions);
+    }
 
-    matchers.forEach(function (m, priority) {
-      m.re.lastIndex = 0;
-      let match;
-      const text = m.cat === 'custom' ? raw :
-        (m.cat === 'email' || m.cat === 'secret' ? standardText : numericText);
-      while ((match = m.re.exec(text)) !== null) {
-        const val = m.valueOnly ? match.slice(1).find(Boolean) : match[0];
-        if (!val) {
-          m.re.lastIndex++;
-          continue;
+    function scan(source, positions) {
+      // Each substitution is one UTF-16 unit. Slice the untouched source
+      // when storing originals, so typography and spaces round-trip exactly.
+      const standardText = source.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+      const numericText = standardText.replace(/￦/g, '₩').replace(/[\u00a0\u2007\u2009\u202f\u3000]/g, ' ')
+        .replace(/[\u2010-\u2014\u2212]/g, '-');
+
+      matchers.forEach(function (m, priority) {
+        m.re.lastIndex = 0;
+        let match;
+        const text = m.cat === 'custom' ? source :
+          (m.cat === 'email' || m.cat === 'secret' ? standardText : numericText);
+        while ((match = m.re.exec(text)) !== null) {
+          const val = m.valueOnly ? match.slice(1).find(Boolean) : match[0];
+          if (!val) {
+            m.re.lastIndex++;
+            continue;
+          }
+          if (m.valid && !m.valid(val)) continue;
+          const offset = match.index + (m.valueOnly ? match[0].lastIndexOf(val) : 0);
+          // A second custom term can begin inside the first one.
+          if (m.cat === 'custom') m.re.lastIndex = offset + 1;
+          const start = positions ? positions[offset] : offset;
+          const end = positions ? positions[offset + val.length - 1] + 1 : offset + val.length;
+          const normKey = raw.slice(start, end);
+          spans.push({
+            start: start,
+            end: end,
+            text: normKey,
+            normKey: normKey,
+            cat: m.cat,
+            priority: priority
+          });
         }
-        if (m.valid && !m.valid(val)) continue;
-        const start = match.index + (m.valueOnly ? match[0].lastIndexOf(val) : 0);
-        // A second custom term can begin inside the first one.
-        if (m.cat === 'custom') m.re.lastIndex = start + 1;
-        const normKey = raw.slice(start, start + val.length);
-        spans.push({
-          start: start,
-          end: start + val.length,
-          text: normKey,
-          normKey: normKey,
-          cat: m.cat,
-          priority: priority
-        });
-      }
-    });
+      });
+    }
 
     spans.sort(function (a, b) {
       if (a.start !== b.start) return a.start - b.start;
@@ -1347,10 +1369,11 @@
     if (!reply) state.replyNeedsReview = false;
     if (reply && state.copiedMapChanged && !simulated) state.replyNeedsReview = true;
     if (state.importFailed || state.replyNeedsReview) {
-      el.useMap.hidden = !state.entries.length;
-      el.useMap.textContent = reply ? 'Restore with current map' : 'Keep current map';
+      el.useMap.hidden = !state.entries.length && !state.importFailed;
+      el.useMap.textContent = !state.entries.length ? 'Keep current document'
+        : reply ? 'Restore with current map' : 'Keep current map';
       const message = state.importFailed
-        ? 'Import failed. Verify the previous map before restoring.'
+        ? 'File not loaded. Check the current document before continuing.'
         : 'Map changed. Check the reply before restoring.';
       addNotice(el.restoreStats, message);
       return;
@@ -1448,16 +1471,25 @@
         return { original: e.original, placeholder: e.placeholder, category: e.category };
       })
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'promptvault-map-local.json';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showToast('Downloaded local vault JSON.');
+    let url, link;
+    try {
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      url = URL.createObjectURL(blob);
+      link = document.createElement('a');
+      link.href = url;
+      link.download = 'promptvault-map-local.json';
+      document.body.appendChild(link);
+      link.click();
+      showToast('Download requested. Check your downloads for the map.');
+    } catch (_) {
+      showToast('Export failed. Keep this tab open and try again.');
+    } finally {
+      if (link && link.parentNode) link.parentNode.removeChild(link);
+      if (url) {
+        const urls = URL;
+        setTimeout(() => urls.revokeObjectURL(url), 1000);
+      }
+    }
   }
 
   // Only the latest file selection may update the form. Wipe also cancels it.
@@ -1465,7 +1497,10 @@
   function cancelPendingRead() {
     const reader = pendingReader;
     pendingReader = null;
-    if (reader) reader.abort();
+    // Detach first so an abort callback cannot overwrite newer work.
+    if (reader) {
+      try { reader.abort(); } catch (_) { /* ignore an already closed reader */ }
+    }
   }
 
   function decodeFile(buffer) {
@@ -1480,7 +1515,16 @@
   function readFile(file, onText) {
     if (!file) return;
     cancelPendingRead();
-    const reader = new FileReader();
+    let reader;
+    try {
+      reader = new FileReader();
+    } catch (_) {
+      state.importFailed = true;
+      el.copySafe.disabled = !el.safeOutput.value;
+      runRestore();
+      showToast('File reading unavailable. Previous data retained.');
+      return;
+    }
     pendingReader = reader;
     ++copyRequest;
     el.copySafe.disabled = true;
@@ -1505,11 +1549,20 @@
         fail('File not loaded. Use UTF-8 text or UTF-16 with a BOM.');
         return;
       }
+      if (!text.trim()) {
+        fail('Empty file. Previous data retained.');
+        return;
+      }
       finish();
       onText(text);
     };
     reader.onerror = () => fail('Could not read the selected file. Previous data retained.');
-    reader.readAsArrayBuffer(file);
+    reader.onabort = () => fail('File read cancelled. Previous data retained.');
+    try {
+      reader.readAsArrayBuffer(file);
+    } catch (_) {
+      fail('Could not start reading. Previous data retained.');
+    }
   }
 
   function importVaultJson(file) {
@@ -1518,12 +1571,13 @@
         const parsed = JSON.parse(text);
         const seen = new Set();
         if (!parsed || !Array.isArray(parsed.entries) || !parsed.entries.length ||
-            (parsed.schema && parsed.schema !== 'promptvault/v1')) {
+            ('schema' in parsed && parsed.schema !== 'promptvault/v1')) {
           throw new Error('Invalid format');
         }
         const entries = parsed.entries.map(function (e) {
           if (!e || typeof e.original !== 'string' || !e.original ||
               typeof e.placeholder !== 'string' || !e.placeholder.trim() ||
+              /[\r\n\0]/.test(e.placeholder) || e.original.includes('\0') ||
               seen.has(e.placeholder)) throw new Error('Invalid or duplicate mapping');
           seen.add(e.placeholder);
           return {

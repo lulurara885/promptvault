@@ -10,11 +10,12 @@ class Element {
   children = []; listeners = {}; style = {}; value = ''; textContent = '';
   classList = { add(){}, remove(){}, toggle(){} };
   addEventListener(name, fn) { this.listeners[name] = fn; }
-  appendChild(child) { this.children.push(child); }
-  removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
+  appendChild(child) { this.children.push(child); child.parentNode = this; }
+  removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parentNode = null; }
   get firstChild() { return this.children[0]; }
   get lastChild() { return this.children.at(-1); }
   click() { this.listeners.click?.(); }
+  select() {}
 }
 const fields = new Map(Array.from(html.matchAll(/ id="([^"]+)"/g), m => [m[1], new Element()]));
 const get = id => fields.get(id);
@@ -280,7 +281,6 @@ test('3,000 distinct emails, literal tags and duplicates round-trip exactly', ()
 test('a rejected legacy clipboard write does not show success', () => {
   ctx.navigator = {};
   document.execCommand = () => false;
-  Element.prototype.select = () => {};
   scrub('test');
   click('btnCopySafe');
   assert.match(get('toast').textContent, /Copy failed/);
@@ -738,4 +738,156 @@ test('a manual copy during file loading is remembered after the new document arr
   finish();
   assert.equal(restore('[EMAIL_1]'), '');
   assert.equal(get('btnUseMap').textContent, 'Restore with current map');
+});
+
+test('invisible formatting inside a value masks the exact source span in both modes', () => {
+  const hidden = '\u00ad\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\ufeff\u2066\u2067\u2068\u2069';
+  for (const mode of ['modeTag','modeAlias']) {
+    click('btnWipeAll');
+    click(mode);
+    fill('customTermsInput','홍길동,Acme Team');
+    for (const s of ['alice@example.org','010-1234-5678','홍길동','Acme Team','123,500원',
+      '192.0.2.5','4111 1111 1111 1111','sk-demo' + 'z'.repeat(16)]) {
+      for (const c of hidden) {
+        for (let i = 1; i < s.length; i++) {
+          click('btnClearReply');
+          const item = s.slice(0,i) + c + s.slice(i);
+          const raw = '🙂(' + item + ')';
+          const safe = scrub(raw);
+          const cells = get('vaultTableBody').firstChild.children;
+          assert.equal(cells[1]?.textContent, item);
+          assert.equal(safe, '🙂(' + cells[2].textContent + ')');
+          assert.notEqual(safe, raw);
+          assert.equal(restore(safe), raw);
+        }
+      }
+    }
+  }
+});
+
+test('formatting outside matches and emoji sequences survive without offset drift', () => {
+  const raw = '👩‍💻 👨‍👩‍👧‍👦 \u200bmy\u200b\u200d@example.org\u200b · ０１０-１２\u200b３４-５６７８';
+  const safe = scrub(raw);
+  assert.equal(safe, '👩‍💻 👨‍👩‍👧‍👦 \u200b[EMAIL_1]\u200b · [PHONE_1]');
+  assert.equal(restore(safe), raw);
+});
+
+test('Korean area code parentheses and enclosing punctuation are distinct', () => {
+  for (const number of ['010-1234-5678','02-123-4567','(010) 1234-5678','(02) 123-4567']) {
+    click('btnClearReply');
+    assert.equal(scrub('(' + number + ')'), '([PHONE_1])');
+    assert.equal(restore('([PHONE_1])'), '(' + number + ')');
+  }
+});
+
+test('legacy maps embedded in prose or surrounded by Markdown stay out of both outputs', () => {
+  const legacy = '{"entries":[{"original":"Example Client","placeholder":"[X]"}]}';
+  for (const text of ['Map follows:\n' + legacy, '\x60\x60\x60json\n' + legacy + '\n\x60\x60\x60',
+    legacy.replace('placeholder','place\u200bholder')]) {
+    assert.equal(scrub(text), '');
+    assert.equal(restore(text), '');
+    assert.ok(get('btnCopySafe').disabled && get('btnCopyRestored').disabled);
+  }
+  assert.equal(scrub('{"entries":[{"original":"example"}]}'), '{"entries":[{"original":"example"}]}');
+});
+
+test('explicit invalid schemas and unusable tokens do not replace a working map', () => {
+  scrub('before@example.org');
+  const entries = [{placeholder:'[EMAIL_1]',original:'wrong@example.org'}];
+  for (const data of [...['',0,null,false,'promptvault/v2'].map(schema => ({schema,entries})),
+    {entries:[{placeholder:'line\nbreak',original:'test'}]},
+    {entries:[{placeholder:'[X]',original:'\0'}]}]) {
+    select('vaultFileInput', JSON.stringify(data))();
+    assert.equal(restore('[EMAIL_1]'), '');
+    click('btnUseMap');
+    assert.equal(val('restoredOutput'), 'before@example.org');
+  }
+});
+
+test('empty, whitespace and BOM-only files retain previous work and allow recovery', () => {
+  for (const raw of ['plain text','original@example.org']) {
+    for (const empty of ['',' \r\n\t','\uFEFF']) {
+      const safe = scrub(raw);
+      select('rawFileInput',empty)();
+      assert.equal(val('rawInput'),raw);
+      assert.equal(val('safeOutput'),safe);
+      assert.equal(get('btnUseMap').hidden,false);
+      assert.match(get('toast').textContent,/Empty file/);
+      click('btnUseMap');
+      assert.equal(restore(safe),raw);
+      click('btnClearReply');
+    }
+  }
+});
+
+test('a synchronous clipboard failure falls back and never leaves a temporary field', () => {
+  const oldNavigator = ctx.navigator, oldCopy = document.execCommand;
+  try {
+    ctx.navigator = {clipboard:{writeText(){throw Error('Unavailable');}}};
+    scrub('hello');
+    for (const ok of [false,true]) {
+      document.execCommand = () => ok;
+      click('btnCopySafe');
+      assert.match(get('toast').textContent,ok ? /Safe prompt copied/ : /Copy failed/);
+      assert.equal(document.body.children.length,0);
+    }
+  } finally {
+    ctx.navigator = oldNavigator;
+    document.execCommand = oldCopy;
+  }
+});
+
+test('a blocked download is reported, releases its link and permits another attempt', () => {
+  const oldURL = ctx.URL, oldBlob = ctx.Blob, create = document.createElement;
+  try {
+    ctx.Blob = Blob;
+    ctx.URL = {createObjectURL(){return 'blob:demo';},revokeObjectURL(){}};
+    scrub('team@example.org');
+    document.createElement = name => {
+      const el = create(name);
+      if (name === 'a') el.click = () => { throw Error('Download blocked'); };
+      return el;
+    };
+    click('btnExportVault');
+    assert.match(get('toast').textContent,/Export failed/);
+    assert.equal(document.body.children.length,0);
+    document.createElement = create;
+    click('btnExportVault');
+    assert.match(get('toast').textContent,/Download requested/);
+    assert.equal(restore('[EMAIL_1]'),'team@example.org');
+  } finally {
+    ctx.URL = oldURL;
+    ctx.Blob = oldBlob;
+    document.createElement = create;
+  }
+});
+
+test('reader startup, cancellation and stale callbacks permit a clean retry', () => {
+  for (const Reader of [
+    class {constructor(){throw Error('Unavailable');}},
+    class {readAsArrayBuffer(){throw Error('Cannot start');}},
+    class {readAsArrayBuffer(){this.onabort();}}
+  ]) {
+    click('btnWipeAll');
+    scrub('start@example.org');
+    const late = select('rawFileInput','ignored@example.org');
+    try {
+      ctx.FileReader = Reader;
+      select('rawFileInput','cancelled@example.org');
+    } finally { ctx.FileReader = FileReader; }
+    late();
+    assert.equal(val('rawInput'),'start@example.org');
+    assert.equal(get('btnCopySafe').disabled,false);
+    assert.equal(get('btnUseMap').hidden,false);
+    select('rawFileInput','retry@example.org')();
+    assert.equal(restore('[EMAIL_1]'),'retry@example.org');
+  }
+});
+
+test('a megabyte of text with repeated values round-trips without duplicate mappings', () => {
+  const raw = 'plain text. '.repeat(90000) + 'demo@example.org '.repeat(10000);
+  const safe = scrub(raw);
+  assert.equal(get('vaultCount').textContent,'1');
+  assert.equal((safe.match(/\[EMAIL_1\]/g) || []).length,10000);
+  assert.equal(restore(safe),raw);
 });
