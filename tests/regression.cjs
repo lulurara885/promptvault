@@ -375,3 +375,208 @@ test('round trips across adjacent fields, literal tags and two masking modes', (
     }
   }
 });
+
+test('adjacent aliases recover even when there is no word boundary', () => {
+  click('modeAlias');
+  fill('customTermsInput', '🍓');
+  const raw = 'demo@foo.co.kr🍓1억 3,500만 원';
+  const safe = scrub(raw);
+  assert.ok(safe);
+  assert.doesNotMatch(safe, /@foo|🍓|3,500/);
+  assert.equal(restore(safe), raw);
+});
+
+test('custom aliases do not match parts of longer words', () => {
+  click('modeAlias');
+  fill('customTermsInput', 'Acme');
+  assert.equal(scrub('Acme'), 'Northstar Corp');
+  assert.equal(restore('Northstar Corporation / Northstar Corp'), 'Northstar Corporation / Acme');
+});
+
+test('aliases do not reintroduce excluded names', () => {
+  click('modeAlias');
+  fill('customTermsInput', 'Acme, Alex');
+  const raw = 'Acme and Alex sent to jane@example.org';
+  const safe = scrub(raw);
+  assert.doesNotMatch(safe, /acme|alex|jane/i);
+  assert.equal(restore(safe), raw);
+});
+
+test('typing and pasting single-character and multi-line terms applies them immediately', () => {
+  scrub('김 and 李 work at Acme');
+  fill('customTermsInput', '김\n李\nAcme');
+  assert.equal(val('safeOutput'), '[ENTITY_1] and [ENTITY_2] work at [ENTITY_3]');
+  assert.equal(restore(val('safeOutput')), '김 and 李 work at Acme');
+});
+
+test('explicit custom terms override a previous unmask decision', () => {
+  scrub('first@example.org');
+  unmaskFirst();
+  fill('customTermsInput', 'first@example.org');
+  click('btnApplyCustom');
+  assert.equal(val('safeOutput'), '[EMAIL_1]');
+});
+
+test('the reply pane blocks accidental private exports', () => {
+  assert.equal(restore(privateMap), '');
+  assert.equal(get('btnCopyRestored').disabled, true);
+  assert.equal(restore('normal reply'), 'normal reply');
+  assert.equal(get('btnCopyRestored').disabled, false);
+});
+
+test('legacy maps are blocked in both panes but explicit imports still work', () => {
+  const legacy = '{"entries":[{"placeholder":"[X]","original":"Demo Client"}]}';
+  assert.equal(scrub(legacy), '');
+  assert.equal(restore(legacy), '');
+  click('btnClearReply');
+  select('vaultFileInput', legacy)();
+  assert.equal(restore('[X]'), 'Demo Client');
+});
+
+test('failed map imports require checking the previous map before copying', () => {
+  scrub('previous@example.org');
+  select('vaultFileInput', '{')();
+  restore('[EMAIL_1]');
+  assert.equal(get('btnCopyRestored').disabled, true);
+  assert.equal(get('btnUseMap').hidden, false);
+  click('btnUseMap');
+  assert.equal(get('btnCopyRestored').disabled, false);
+});
+
+test('copy and export stay disabled during a pending file replacement', () => {
+  scrub('a@example.org');
+  restore('[EMAIL_1]');
+  const finish = select('rawFileInput', 'b@example.org');
+  for (const id of ['btnCopySafe', 'btnCopyRestored', 'btnExportVault']) assert.equal(get(id).disabled, true);
+  finish();
+  assert.equal(get('btnExportVault').disabled, false);
+  assert.equal(get('btnCopySafe').disabled, false);
+  assert.equal(get('btnCopyRestored').disabled, true);
+});
+
+test('wipe prevents late clipboard fallback from copying a cleared reply', async () => {
+  let reject;
+  let fallbackCalls = 0;
+  ctx.navigator = {clipboard:{writeText: () => new Promise((_, fail) => { reject = fail; })}};
+  document.execCommand = () => { fallbackCalls++; return true; };
+  scrub('a@example.org');
+  restore('[EMAIL_1]');
+  click('btnCopyRestored');
+  click('btnWipeAll');
+  reject(new Error('clipboard unavailable'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fallbackCalls, 0);
+  ctx.navigator = {};
+});
+
+test('actual map export, wipe, import and restore preserve originals across both modes', async () => {
+  let blob;
+  ctx.Blob = Blob;
+  ctx.URL = {createObjectURL(b){ blob = b; return 'blob:demo'; }, revokeObjectURL(){}};
+  for (const mode of ['modeTag', 'modeAlias']) {
+    click('btnWipeAll');
+    click(mode);
+    fill('customTermsInput', '김, Alex');
+    const original = '김 / Alex / demo@example.org / １０，０００ / 010–1234–5678 / $25';
+    const prompt = scrub(original);
+    assert.ok(prompt && !prompt.includes('demo@example.org'));
+    click('btnExportVault');
+    const saved = await blob.text();
+    assert.ok(JSON.parse(saved).customTerms.includes('김'));
+    click('btnWipeAll');
+    select('vaultFileInput', saved)();
+    assert.equal(restore(prompt), original);
+  }
+});
+
+test('compound Korean amounts include every group', () => {
+  assert.equal(scrub('1억 2천만 3천원 및 3천 5백만 원'), '[AMOUNT_1] 및 [AMOUNT_2]');
+});
+
+test('detector checks compare masked text separately from exact restoration', () => {
+  function check(value, tag) {
+    const contexts = [['',''], ['Test: ','.'], ['(이름: ',')'], ['생성: ','입니다.'],
+      ['key = "','";'], ['기록 | ',' | 끝'], ['- ','\n'], ['[',']'], ["'","'"],
+      ['기록\t','\t계속'], ['일자 2026-12-28: ','!']];
+    for (const [left,right] of contexts) {
+      click('btnClearReply');
+      const raw = left + value + right;
+      const masked = scrub(raw);
+      assert.equal(masked, left + '[' + tag + '_1]' + right, raw);
+      assert.equal(restore(masked), raw);
+    }
+  }
+
+  for (const local of ['alpha','+demo','-demo','user.name','o’leary',"o'connor",'Müller','김민준','demo+marketing','user_123','alice%dept']) {
+    for (const host of ['example.com','team.example.co.kr','example.net','bücher.de','xn--exmple-cua.org','우편.한국','demo.xn--p1ai']) {
+      check(local + '@' + host, 'EMAIL');
+    }
+  }
+  for (const prefix of ['010','031','02','+82 10','070','+82-2','+82 (0)10']) {
+    for (const sep of ['-','.',' ','','  ','\u00a0','\u202f','–','‑','－']) {
+      check(prefix + sep + '1234' + sep + '5678', 'PHONE');
+    }
+  }
+  for (const prefix of ['4111','３７１１']) {
+    for (const sep of ['-',' ','','\u00a0','\u202f','–','‑','－']) {
+      check([prefix, '1111', '1111', '1111'].join(sep), 'ACCT');
+    }
+  }
+  for (const id of ['123-45-6789','990101-1234567','9001011234567','９９０１０１－５１２３４５６']) check(id, 'ID');
+  for (const cost of ['$15.00','€567.98','₩1,500','1,240원','15만 원','3천 5백만 원','1억 3,500만 원','1천만원','1십만원','50 USD','USD 60','KRW 10,000','15,020 KRW','25억원','1백만 원','￦12,000']) check(cost, 'AMOUNT');
+  for (const address of ['192.0.2.222','10.0.0.11','2001:db8::1','::1','::ffff:192.0.2.11','::','2001:db8:1:2:3:4:5:6']) check(address, 'IP');
+  for (const token of ['sk-proj-'+ 'x'.repeat(32),'sk_test_'+'y'.repeat(25),'ghp_'+'Z'.repeat(33),'github_pat_'+'K'.repeat(60),'AIza'+'g'.repeat(35)]) check(token, 'SECRET');
+  for (const raw of ['2026-12-28','00:14:02','order 123456','only $ and ₩','v3.1.4','4.8 kg','INV-2026-1000','normal@example','example.com','office 9:30:10','52시간 근무','2026\n2027\n2028\n2029','name@example.','500W 12GB','오늘은 월요일입니다.','No. 010','IPv6 is a protocol','10.20.30.999','email@example']) {
+    assert.equal(scrub(raw), raw);
+  }
+});
+
+test('full-width delimiters preserve the full sensitive value and its original typography', () => {
+  for (const [raw, expected] of [
+    ['１０，０００원', '[AMOUNT_1]'], ['１２３．９０ USD', '[AMOUNT_1]'], ['＄１００', '[AMOUNT_1]'],
+    ['사업 비용 1,500 달러', '사업 비용 [AMOUNT_1]'], ['０１０－３３３３－４４４４', '[PHONE_1]'],
+    ['１２３＠ｅｘａｍｐｌｅ．ｏｒｇ', '[EMAIL_1]']
+  ]) {
+    click('btnClearReply');
+    assert.equal(scrub(raw), expected);
+    assert.equal(restore(expected), raw);
+  }
+});
+
+// For larger reproducible sweeps: PV_SEED=817 node --test tests/regression.cjs
+if (process.env.PV_SEED) {
+  test('40,000 mixed-input round trips, seed ' + process.env.PV_SEED, () => {
+    let seed = Number(process.env.PV_SEED);
+    function random(n) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed % n;
+    }
+    const pick = list => list[random(list.length)];
+    const parts = [
+      'a@demo.org','phone 010-3333-4444','+1 (415) 555-0123','+82 (0) 10-1234-5678',
+      '10.2.3.4','2001:db8::8','::1','demo@foo.co.kr','[EMAIL_1]','[IP_1]','[Alias_EMAIL_6]',
+      'Alex','홍길동','김부장','₩19,990','$38.00','23만원','1억 3,500만 원','1234567890123456',
+      '3782 822463 10005','sk-'+'A'.repeat(21),'DE89 3704 0044 0532 0130 00','123-45-6789',
+      '900101-1234567','2026-12-28','200','2.5','alex.rivera@example.com','Client Jane','north',
+      '＋','"','email=','고객','김','10','USER_A','ⓐ','〒','🍓','[','[SECRET_1]','2026','12',
+      'Alias_EMAIL_6','($)', 'token','API_KEY=example-987xyz','03:55:00','abcd','10.0.0.8:8080',
+      'foo.bar','test','a+team@example.com','www.','Northstar Corp','$10,000','192.0.2.10',
+      '1','USD','2천원','0.4','고객A','-','',':::','(',')','http://'
+    ];
+    const separators = ['', ' ', '\n','.', ';',':','_','-',',','/','=',"'",' + ', ' · ', '\t',' [',', ','|','@',' +','%','(',')','?',' — '];
+    for (const mode of ['modeTag','modeAlias']) {
+      click('btnWipeAll');
+      click(mode);
+      fill('customTermsInput','홍길동, 김부장, Client Jane, Alex, 고객A, USER_A, 🍓');
+      click('btnApplyCustom');
+      for (let i = 0; i < 20000; i++) {
+        let raw = pick(parts);
+        for (let k = random(6) + 1; k > 0; k--) raw += pick(separators) + pick(parts);
+        click('btnClearReply');
+        const safe = scrub(raw);
+        if (raw) assert.ok(safe, raw);
+        assert.equal(restore(safe), raw, mode + ' ' + raw);
+      }
+    }
+  });
+}

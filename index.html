@@ -382,7 +382,8 @@
     gap: 8px;
     flex-wrap: wrap;
   }
-  .custom-row input[type="text"] {
+  .custom-row textarea {
+    min-height: 38px;
     flex: 1;
     min-width: 180px;
     font-family: var(--sans);
@@ -591,8 +592,8 @@
         </div>
         <textarea id="rawInput" spellcheck="false" autocomplete="off" placeholder="Paste sensitive email, contract, tax info, medical note, or server logs here..."></textarea>
         <div class="custom-row">
-          <input type="text" id="customTermsInput" spellcheck="false" autocomplete="off" placeholder="Custom sensitive names/companies (comma-separated, e.g. Acme Corp, Sarah Jenkins, Project Orion)">
-          <button type="button" id="btnApplyCustom">Add Terms</button>
+          <textarea rows="1" id="customTermsInput" spellcheck="false" autocomplete="off" placeholder="Custom names or terms, separated by commas or new lines"></textarea>
+          <button type="button" id="btnApplyCustom">Apply Terms</button>
         </div>
       </div>
     </section>
@@ -776,6 +777,7 @@
     mode: 'tag', // 'tag' | 'alias'
     revealOriginals: false,
     imported: false,
+    importFailed: false,
     replyNeedsReview: false,
     enabledCats: Object.create(null),
     customTerms: [],
@@ -824,16 +826,21 @@
     }, 2200);
   }
 
-  function copyText(text, label) {
+  let copyRequest = 0;
+  function copyText(output, button, label) {
+    if (button.disabled || pendingReader) return;
+    const text = output.value;
+    const request = ++copyRequest;
+    const current = () => request === copyRequest && !button.disabled && text === output.value;
     if (!text) {
       showToast('Nothing to copy yet.');
       return;
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () {
-        showToast(label + ' copied.');
+        if (current()) showToast(label + ' copied.');
       }).catch(function () {
-        fallbackCopy(text, label);
+        if (current()) fallbackCopy(text, label);
       });
     } else {
       fallbackCopy(text, label);
@@ -864,7 +871,7 @@
     return str
       .split(/[\n,]+/)
       .map(function (s) { return s.trim(); })
-      .filter(function (s) { return s.length >= 2; })
+      .filter(Boolean)
       .sort(function (a, b) { return b.length - a.length; });
   }
 
@@ -916,7 +923,10 @@
       matchers.push({ cat: 'secret', re: /\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9_]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AIza[A-Za-z0-9_-]{35}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})(?!\w)/g });
     }
     if (state.enabledCats.email) {
-      matchers.push({ cat: 'email', re: /\b[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g });
+      // Include international mailbox names and IDNs. Don't consume the
+      // surrounding quotation marks or a Korean particle after an ASCII TLD.
+      matchers.push({ cat: 'email',
+        re: /(?<![\p{L}\p{M}\p{N}._%+!-])[\p{L}\p{M}\p{N}_%+!-][\p{L}\p{M}\p{N}._%+'’!-]*@(?:[\p{L}\p{M}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|한국|[a-z]{2,}(?![a-z0-9])|\p{L}[\p{L}\p{M}]+)/giu });
     }
     if (state.enabledCats.card) {
       matchers.push({ cat: 'card', re: /\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){3,7}(?:[ -]?[A-Z0-9]{1,4})?\b/g });
@@ -928,7 +938,7 @@
     }
     if (state.enabledCats.phone) {
       // International Korean numbers may include a parenthesized trunk prefix.
-      matchers.push({ cat: 'phone', re: /(?:\b0|\+82[ .-]?(?:\(0\)[ .-]?|0)?)(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70)(?:\)[ ]?|[ .-]?)\d{3,4}[ .-]?\d{4}\b/g });
+      matchers.push({ cat: 'phone', re: /(?:\b0|\(0|\+82[ .-]{0,2}(?:\(0\)[ .-]{0,2}|0)?)(?:1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70)(?:\)[ .-]{0,2}|[ .-]{0,2})\d{3,4}[ .-]{0,2}\d{4}\b/g });
       matchers.push({ cat: 'phone', re: /\+(?:[1-9]\d{7,14}|44[ .-]?\d{2}[ .-]?\d{4}[ .-]?\d{4})\b/g });
       matchers.push({ cat: 'phone', re: /(?:\+\d{1,3}[ .-]?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])|\(\d{3}\)[ .-]?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g });
     }
@@ -938,9 +948,11 @@
       matchers.push({ cat: 'ip', re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g });
     }
     if (state.enabledCats.money) {
-      // Match compound Korean amounts as a unit, including an optional won sign.
-      matchers.push({ cat: 'money', re: /(?:₩ ?|\b)(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)? ?억 ?(?:\d{1,3}(?:,\d{3})+|\d+) ?(?:천만 ?|[천만] ?)?원/g });
-      matchers.push({ cat: 'money', re: /[$€£₩] ?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?:[KMBkmb]| ?(?:천만 ?|[천만억] ?)?원)?|\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)? ?(?:천만 ?|[천만억] ?)?원(?!\w)/g });
+      matchers.push({ cat: 'money', re: /\b(?:USD|KRW) *(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?: ?[만억]?원)?|\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)? *(?:(?:USD|KRW)\b|(?:만|억)? *달러)/gi });
+      // A Korean amount may have several ranked groups before the final 원.
+      matchers.push({ cat: 'money', re: /(?:₩ ?|\b)(?:\d+(?:,\d{3})*(?:\.\d+)? *(?:[십백천] *[만억]?|[억만]) *){1,12}(?:\d+(?:,\d{3})* *)?원(?!\w)/g });
+      matchers.push({ cat: 'money', re: /\b\d+(?:,\d{3})*(?:\.\d+)? *원(?!\w)/g });
+      matchers.push({ cat: 'money', re: /[$€£₩] ?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?:[KMBkmb]| ?(?:천만 ?|[천만억] ?)?원)?/g });
     }
     if (state.enabledCats.custom && state.customTerms.length > 0) {
       const pattern = state.customTerms.slice().sort((a, b) => b.length - a.length).map(function (t) {
@@ -975,8 +987,38 @@
     state.entries = entries;
   }
 
+  function isPrivateMap(text) {
+    if (/"schema"\s*:\s*"promptvault\\?\/v\d+"/.test(text)) return true;
+    // Older maps can lack the schema marker. Match the shape accepted by Import Map.
+    if (!text.includes('"entries"') || !text.includes('"placeholder"')) return false;
+    try {
+      const parsed = JSON.parse(text);
+      return Array.isArray(parsed?.entries) && parsed.entries.some(e =>
+        typeof e?.original === 'string' && typeof e.placeholder === 'string');
+    } catch (_) {
+      return false;
+    }
+  }
+
   const promptHint = el.safeOutput.placeholder;
   function runScrub() {
+    try {
+      updatePrompt();
+    } catch (error) {
+      // A failed scan must never leave a previous prompt available for copying.
+      el.safeOutput.value = '';
+      el.copySafe.disabled = true;
+      el.safeCharCount.textContent = '0 chars';
+      replaceEntries([]);
+      renderScrubStats();
+      addNotice(el.scrubStats, 'Could not verify this prompt. Check the input and terms.');
+      renderVaultTable();
+      runRestore();
+    }
+  }
+
+  function updatePrompt() {
+    state.importFailed = false;
     setImported(false);
     el.safeOutput.placeholder = promptHint;
     const raw = el.rawInput.value || '';
@@ -984,8 +1026,8 @@
 
     // A local export includes plaintext originals and the custom dictionary.
     // Reject the export marker even when pasted into surrounding text.
-    const isMap = /"schema"\s*:\s*"promptvault\\?\/v1"/.test(raw);
-    el.copySafe.disabled = !raw || isMap;
+    const isMap = isPrivateMap(raw);
+    el.copySafe.disabled = !!pendingReader || !raw || isMap;
     if (!raw || isMap) {
       if (isMap) el.safeOutput.placeholder = 'Private map detected. Use Import Map for local restoration.';
       replaceEntries([]);
@@ -1003,12 +1045,19 @@
     }
 
     const matchers = buildMatchers();
+    // Each substitution is one UTF-16 unit. Slice the untouched source
+    // when storing originals, so typography and spaces round-trip exactly.
+    const standardText = raw.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+    const numericText = standardText.replace(/￦/g, '₩').replace(/[\u00a0\u2007\u2009\u202f\u3000]/g, ' ')
+      .replace(/[\u2010-\u2014\u2212]/g, '-');
     const spans = [];
 
     matchers.forEach(function (m, priority) {
       m.re.lastIndex = 0;
       let match;
-      while ((match = m.re.exec(raw)) !== null) {
+      const text = m.cat === 'custom' ? raw :
+        (m.cat === 'email' || m.cat === 'secret' ? standardText : numericText);
+      while ((match = m.re.exec(text)) !== null) {
         const val = m.valueOnly ? match.slice(1).find(Boolean) : match[0];
         if (!val) {
           m.re.lastIndex++;
@@ -1018,11 +1067,11 @@
         const start = match.index + (m.valueOnly ? match[0].lastIndexOf(val) : 0);
         // A second custom term can begin inside the first one.
         if (m.cat === 'custom') m.re.lastIndex = start + 1;
-        const normKey = val;
+        const normKey = raw.slice(start, start + val.length);
         spans.push({
           start: start,
           end: start + val.length,
-          text: val,
+          text: normKey,
           normKey: normKey,
           cat: m.cat,
           priority: priority
@@ -1052,13 +1101,37 @@
       }
     }
 
+    let result = maskSpans(raw, chosen, false);
+    // Validate the complete output, not each alias in isolation. Adjacent
+    // replacements can join into text that no longer has the same boundaries.
+    let fallback = false;
+    if (restoreText(result.out, result.entries).restored !== raw) {
+      if (state.mode !== 'alias') throw new Error('Round-trip mismatch');
+      result = maskSpans(raw, chosen, true);
+      fallback = true;
+      if (restoreText(result.out, result.entries).restored !== raw) throw new Error('Round-trip mismatch');
+    }
+    replaceEntries(result.entries);
+    el.safeOutput.value = result.out;
+    el.safeCharCount.textContent = result.out.length.toLocaleString() + ' chars';
+    renderScrubStats();
+    if (fallback) addNotice(el.scrubStats, 'Tags used to preserve exact restoration.');
+    renderVaultTable();
+    runRestore();
+  }
+
+  function maskSpans(raw, chosen, forceTags) {
     const byKey = Object.create(null);
     const catCounts = Object.create(null);
     // Reserve literal tags once instead of scanning the document for each value.
     const reserved = new Set(raw.match(/\[(?:Alias_)?[A-Z]+_\d+\]/g) || []);
     if (state.mode === 'alias') {
+      const excluded = state.enabledCats.custom ? state.customTerms.map(t => t.toLowerCase()) : [];
       for (const pool of Object.values(ALIAS_POOLS)) {
-        for (const alias of pool) if (raw.includes(alias)) reserved.add(alias);
+        for (const alias of pool) {
+          const lower = alias.toLowerCase();
+          if (raw.includes(alias) || excluded.some(t => lower.includes(t))) reserved.add(alias);
+        }
       }
     }
     // When adjacent text could make a realistic alias ambiguous, use
@@ -1084,10 +1157,10 @@
       let entry = byKey[sp.normKey];
       if (!entry) {
         let nextIdx = (catCounts[sp.cat] || 0) + 1;
-        let candidate = makePlaceholder(sp.cat, nextIdx, needsTag.has(sp.normKey));
+        let candidate = makePlaceholder(sp.cat, nextIdx, forceTags || needsTag.has(sp.normKey));
         while (reserved.has(candidate)) {
           nextIdx++;
-          candidate = makePlaceholder(sp.cat, nextIdx, needsTag.has(sp.normKey));
+          candidate = makePlaceholder(sp.cat, nextIdx, forceTags || needsTag.has(sp.normKey));
         }
         catCounts[sp.cat] = nextIdx;
         reserved.add(candidate);
@@ -1107,13 +1180,14 @@
     });
     out += raw.slice(pos);
 
-    replaceEntries(entries);
-    el.safeOutput.value = out;
-    el.safeCharCount.textContent = out.length.toLocaleString() + ' chars';
+    return {out, entries};
+  }
 
-    renderScrubStats();
-    renderVaultTable();
-    runRestore();
+  function addNotice(parent, message) {
+    const badge = document.createElement('span');
+    badge.className = 'mini-badge warn';
+    badge.textContent = message;
+    parent.appendChild(badge);
   }
 
   function renderScrubStats() {
@@ -1197,33 +1271,9 @@
     });
   }
 
-  function runRestore() {
-    const reply = el.aiReplyInput.value || '';
-    while (el.restoreStats.firstChild) el.restoreStats.removeChild(el.restoreStats.firstChild);
-
-    if (!reply) state.replyNeedsReview = false;
-    el.useMap.hidden = !state.replyNeedsReview || !state.entries.length;
-    el.copyRestored.disabled = state.replyNeedsReview || !reply;
-    if (state.replyNeedsReview) {
-      el.restoredOutput.value = '';
-      const warning = document.createElement('span');
-      warning.className = 'mini-badge warn';
-      warning.textContent = 'Map changed. Check the reply before restoring.';
-      el.restoreStats.appendChild(warning);
-      return;
-    }
-
-    if (!reply) {
-      el.restoredOutput.value = '';
-      const b = document.createElement('span');
-      b.className = 'mini-badge';
-      b.textContent = 'Waiting for AI reply';
-      el.restoreStats.appendChild(b);
-      return;
-    }
-
+  function restoreText(reply, entries) {
     // Match the reply once. An original may itself contain another placeholder.
-    const originals = new Map(state.entries.map(e => [e.placeholder, e.original]));
+    const originals = new Map(entries.map(e => [e.placeholder, e.original]));
     let totalRestored = 0;
     const literals = Array.from(originals.keys())
       .filter(token => !/^\[(?:Alias_)?[A-Z]+_\d+\]$/.test(token))
@@ -1240,6 +1290,8 @@
           // Don't insert a real email into another address sharing an alias.
           pattern = "(?<![A-Za-z0-9._%+'-])" + pattern + "(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])";
         }
+        if (/^[A-Za-z0-9_]/.test(token)) pattern = '(?<!\\w)' + pattern;
+        if (/\w$/.test(token)) pattern += '(?!\\w)';
         return pattern;
       });
     // One pattern for all generated tags keeps large maps out of the regex.
@@ -1250,6 +1302,45 @@
       return originals.get(token);
     });
 
+    return {restored, totalRestored};
+  }
+
+  function runRestore() {
+    const reply = el.aiReplyInput.value || '';
+    while (el.restoreStats.firstChild) el.restoreStats.removeChild(el.restoreStats.firstChild);
+
+    el.restoredOutput.value = '';
+    el.copyRestored.disabled = true;
+    el.useMap.hidden = true;
+    if (isPrivateMap(reply)) {
+      addNotice(el.restoreStats, 'Private map blocked. Use Import Map.');
+      return;
+    }
+    if (!reply) state.replyNeedsReview = false;
+    el.useMap.hidden = !state.replyNeedsReview || !state.entries.length;
+    el.copyRestored.disabled = !!pendingReader || state.replyNeedsReview || !reply;
+    if (state.replyNeedsReview) {
+      addNotice(el.restoreStats, 'Map changed. Check the reply before restoring.');
+      return;
+    }
+
+    if (!reply) {
+      const b = document.createElement('span');
+      b.className = 'mini-badge';
+      b.textContent = 'Waiting for AI reply';
+      el.restoreStats.appendChild(b);
+      return;
+    }
+
+    let result;
+    try {
+      result = restoreText(reply, state.entries);
+    } catch (error) {
+      el.copyRestored.disabled = true;
+      addNotice(el.restoreStats, 'Unable to restore. Check the map.');
+      return;
+    }
+    const {restored, totalRestored} = result;
     el.restoredOutput.value = restored;
     const badge = document.createElement('span');
     badge.className = 'mini-badge ' + (totalRestored > 0 ? 'ok' : 'warn');
@@ -1257,6 +1348,11 @@
       ? totalRestored + ' placeholders restored to real values'
       : '0 matching placeholders found in reply';
     el.restoreStats.appendChild(badge);
+    if (state.importFailed) {
+      el.copyRestored.disabled = true;
+      el.useMap.hidden = !state.entries.length;
+      addNotice(el.restoreStats, 'Import failed. Previous map still active. Check before copying.');
+    }
   }
 
   function loadPreset(key) {
@@ -1301,6 +1397,7 @@
   }
 
   function exportVaultJson() {
+    if (pendingReader) return;
     if (state.entries.length === 0) {
       showToast('Vault is empty.');
       return;
@@ -1331,23 +1428,33 @@
   function cancelPendingRead() {
     const reader = pendingReader;
     pendingReader = null;
+    document.getElementById('btnExportVault').disabled = false;
     if (reader) reader.abort();
   }
 
-  function readFile(file, onText) {
+  function readFile(file, onText, isImport = false) {
     if (!file) return;
     cancelPendingRead();
     const reader = new FileReader();
     pendingReader = reader;
+    document.getElementById('btnExportVault').disabled = true;
+    ++copyRequest;
+    el.copySafe.disabled = el.copyRestored.disabled = true;
     reader.onload = function () {
       if (reader !== pendingReader) return;
       pendingReader = null;
+      document.getElementById('btnExportVault').disabled = false;
+      el.copySafe.disabled = !el.safeOutput.value;
       onText(String(reader.result || ''));
     };
     reader.onerror = function () {
       if (reader !== pendingReader) return;
       pendingReader = null;
-      showToast('Could not read the selected file.');
+      document.getElementById('btnExportVault').disabled = false;
+      el.copySafe.disabled = !el.safeOutput.value;
+      if (isImport) state.importFailed = true;
+      runRestore();
+      showToast('Could not read the selected file. Previous data retained.');
     };
     reader.readAsText(file);
   }
@@ -1371,11 +1478,13 @@
             category: typeof e.category === 'string' ? e.category : 'custom', count: 0
           };
         });
+        if (el.aiReplyInput.value) restoreText(el.aiReplyInput.value, entries);
+        state.importFailed = false;
         replaceEntries(entries);
         state.lastPresetKey = null;
         state.ignoredOriginals = Object.create(null);
         state.customTerms = Array.isArray(parsed.customTerms)
-          ? parsed.customTerms.filter(t => typeof t === 'string' && t.trim().length >= 2)
+          ? parsed.customTerms.filter(t => typeof t === 'string' && t.trim().length > 0)
           : [];
         el.customTermsInput.value = state.customTerms.join(', ');
         if (parsed.mode === 'alias' || parsed.mode === 'tag') setMode(parsed.mode);
@@ -1390,9 +1499,11 @@
         runRestore();
         showToast('Imported ' + state.entries.length + ' vault mappings.');
       } catch (err) {
+        state.importFailed = true;
+        runRestore();
         showToast('Invalid vault JSON or duplicate placeholders.');
       }
-    });
+    }, true);
   }
 
   // Exclusions are scoped to the exact input that the user reviewed.
@@ -1440,29 +1551,34 @@
   el.rawInput.addEventListener('input', rawChanged);
   el.aiReplyInput.addEventListener('input', runRestore);
   el.useMap.addEventListener('click', function () {
+    state.importFailed = false;
     state.replyNeedsReview = false;
     runRestore();
   });
 
-  document.getElementById('btnApplyCustom').addEventListener('click', function () {
+  function updateTerms() {
     state.customTerms = parseCustomTerms(el.customTermsInput.value);
+    state.ignoredOriginals = Object.create(null);
     if (!state.imported) runScrub();
+  }
+  function applyTerms() {
+    updateTerms();
     showToast('Updated ' + state.customTerms.length + ' custom terms.');
-  });
+  }
+  el.customTermsInput.addEventListener('input', updateTerms);
+  document.getElementById('btnApplyCustom').addEventListener('click', applyTerms);
   el.customTermsInput.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
       e.preventDefault();
-      state.customTerms = parseCustomTerms(el.customTermsInput.value);
-      if (!state.imported) runScrub();
-      showToast('Updated ' + state.customTerms.length + ' custom terms.');
+      applyTerms();
     }
   });
 
   el.copySafe.addEventListener('click', function () {
-    copyText(el.safeOutput.value, 'Safe prompt');
+    copyText(el.safeOutput, el.copySafe, 'Safe prompt');
   });
   document.getElementById('btnCopyRestored').addEventListener('click', function () {
-    copyText(el.restoredOutput.value, 'Restored reply');
+    copyText(el.restoredOutput, el.copyRestored, 'Restored reply');
   });
   document.getElementById('btnSimReply').addEventListener('click', simulateReply);
 
@@ -1498,6 +1614,7 @@
     state.lastPresetKey = null;
     state.revealOriginals = false;
     el.btnToggleBlur.textContent = 'Reveal Originals';
+    ++copyRequest;
     el.rawFileInput.value = '';
     el.vaultFileInput.value = '';
     cancelPendingRead();
