@@ -289,3 +289,89 @@ test('compound won amounts include the leading hundred-million unit', () => {
   assert.equal(scrub(raw), '[AMOUNT_1]과 [AMOUNT_2]');
   assert.equal(restore(val('safeOutput')), raw);
 });
+
+const privateMap = JSON.stringify({
+  schema: 'promptvault/v1',
+  customTerms: ['Demo Customer'],
+  entries: [{category: 'custom', original: 'Demo Customer', placeholder: '[ENTITY_1]'}]
+});
+
+test('a pasted map cannot become a safe prompt, and regular prompts still work', () => {
+  scrub('a@example.org');
+  assert.equal(scrub('Here is my file:\n' + privateMap), '');
+  assert.equal(get('btnCopySafe').disabled, true);
+  assert.match(get('scrubStats').firstChild.textContent, /Import Map/);
+  assert.equal(scrub('a@example.org'), '[EMAIL_1]');
+  assert.equal(get('btnCopySafe').disabled, false);
+});
+
+test('a map opened as raw JSON is blocked but explicit import restores it', () => {
+  select('rawFileInput', privateMap)();
+  assert.equal(val('safeOutput'), '');
+  assert.equal(get('btnCopySafe').disabled, true);
+  select('vaultFileInput', privateMap)();
+  assert.equal(restore('[ENTITY_1]'), 'Demo Customer');
+});
+
+test('a reply entered before the first map must not inherit an unrelated recipient', () => {
+  restore('To [EMAIL_1]');
+  scrub('late@example.org');
+  assert.equal(val('restoredOutput'), '');
+  assert.equal(get('btnCopyRestored').disabled, true);
+  click('btnUseMap');
+  assert.equal(val('restoredOutput'), 'To late@example.org');
+});
+
+test('overlapping custom terms hide the entire name without hiding adjacent prose', () => {
+  fill('customTermsInput', 'Client Jamie, Jamie Doe');
+  click('btnApplyCustom');
+  const raw = 'Ask Client Jamie Doe for a quote.';
+  assert.equal(scrub(raw), 'Ask [ENTITY_1] for a quote.');
+  assert.equal(restore(val('safeOutput')), raw);
+});
+
+test('only a complete email alias may be restored', () => {
+  click('modeAlias');
+  const alias = scrub('demo@example.org');
+  const other = 'not' + alias + ' and ' + alias + '.au';
+  assert.equal(restore(other + ' or ' + alias + '.'), other + ' or demo@example.org.');
+});
+
+for (const [label, raw, masked] of [
+  ['Bearer value', 'Authorization: Bearer synthetic-abc123==', 'Authorization: Bearer [SECRET_1]'],
+  ['quoted secret', '{"client_secret":"demo#value, test","id":1}', '{"client_secret":"[SECRET_1]","id":1}'],
+  ['key assignment', 'MY_API_KEY=demo-example!value', 'MY_API_KEY=[SECRET_1]'],
+  ['Google-style key', 'AIza' + 'x'.repeat(35), '[SECRET_1]'],
+  ['GitHub-style token', 'github_pat_' + 'x'.repeat(82), '[SECRET_1]'],
+  ['Korean trunk prefix', '+82 (0)10-1234-5678', '[PHONE_1]'],
+  ['local area prefix', '02)1234-5678', '[PHONE_1]'],
+  ['15 digit card format', '3782 822463 10005', '[ACCT_1]'],
+  ['IPv6 port', 'host=[2001:db8::42]:443', 'host=[[IP_1]]:443'],
+  ['IPv6 variants', '::1 / ::ffff:192.0.2.8 / 2001:db8:0:1:2:3:4:5', '[IP_1] / [IP_2] / [IP_3]'],
+  ['clock and code', '10:30:03 std::string', '10:30:03 std::string']
+]) {
+  test('detect and restore ' + label, () => {
+    assert.equal(scrub(raw), masked);
+    assert.equal(restore(masked), raw);
+  });
+}
+
+test('round trips across adjacent fields, literal tags and two masking modes', () => {
+  const parts = ['demo@example.org', '서울 02-1234-5678', '+82 (0)10-1234-5678',
+    '192.168.12.3', '2001:db8::42', 'Test Client', '15,000원', '1억 5천만원',
+    'key: sk-' + 'D'.repeat(25), 'Authorization: Bearer demo-token-1234',
+    '[EMAIL_1]', 'order 2026', 'id=[Alias_EMAIL_6]', 'acct=3782 822463 10005', 'Client Alice Doe'];
+  for (const mode of ['modeTag', 'modeAlias']) {
+    click('btnWipeAll');
+    click(mode);
+    fill('customTermsInput', 'Test Client, Client Alice, Alice Doe');
+    click('btnApplyCustom');
+    for (const a of parts) for (const b of parts) {
+      for (const separator of [' | ', ',', '\n', '; ', ':', ' / ', ' ']) {
+        click('btnClearReply');
+        const raw = a + separator + b;
+        assert.equal(restore(scrub(raw)), raw, mode + ' ' + raw);
+      }
+    }
+  }
+});
