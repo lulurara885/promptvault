@@ -1,0 +1,1381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="PromptVault is a 100% offline, zero-upload reversible PII and API key scrubber for ChatGPT, Claude, and Gemini. Mask emails, phones, SSNs, IBANs, secrets, and client names locally, then restore AI replies in 1 click.">
+<meta name="keywords" content="redact PII before ChatGPT, anonymize prompt for Claude, local PII scrubber, reversible anonymization AI, mask API keys before AI, offline privacy tool">
+<meta property="og:title" content="PromptVault — 100% Local Reversible PII Scrubber for AI">
+<meta property="og:description" content="Mask sensitive data and API keys locally before pasting into ChatGPT, Claude, or Gemini, then restore the AI reply in 1 click. Zero uploads, zero login.">
+<meta property="og:type" content="website">
+<title>PromptVault — 100% Local Reversible PII Scrubber for AI</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --surface: #121826;
+    --surface-2: #182133;
+    --border: #26324a;
+    --border-strong: #364769;
+    --text: #edf2f7;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-dim: rgba(56, 189, 248, 0.14);
+    --green: #34d399;
+    --green-dim: rgba(52, 211, 153, 0.14);
+    --amber: #fbbf24;
+    --amber-dim: rgba(251, 191, 36, 0.14);
+    --red: #f87171;
+    --red-dim: rgba(248, 113, 113, 0.14);
+    --purple: #a78bfa;
+    --radius: 12px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 18px 16px 40px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 16px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #0ea5e9, #10b981);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 16px;
+    color: #06101b;
+    flex-shrink: 0;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .brand p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .header-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+  }
+  .pill.safe {
+    border-color: rgba(52, 211, 153, 0.35);
+    background: var(--green-dim);
+    color: var(--green);
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  button {
+    font-family: inherit;
+    cursor: pointer;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: background 0.15s, border-color 0.15s, transform 0.05s;
+  }
+  button:hover {
+    background: #222e47;
+    border-color: var(--accent);
+  }
+  button:active { transform: translateY(1px); }
+  button.primary {
+    background: var(--accent);
+    color: #06131f;
+    border-color: var(--accent);
+  }
+  button.primary:hover { background: #7dd3fc; }
+  button.success {
+    background: var(--green);
+    color: #041b13;
+    border-color: var(--green);
+  }
+  button.success:hover { background: #6ee7b7; }
+  button.danger {
+    background: var(--red-dim);
+    color: var(--red);
+    border-color: rgba(248, 113, 113, 0.4);
+  }
+  button.danger:hover {
+    background: rgba(248, 113, 113, 0.24);
+    border-color: var(--red);
+  }
+  button.ghost {
+    background: transparent;
+    border-color: var(--border);
+    color: var(--muted);
+  }
+  button.ghost:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+    background: var(--surface-2);
+  }
+  button.active-tab {
+    background: var(--accent-dim);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 14px;
+  }
+  .toolbar-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .label-sm {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+  .segmented {
+    display: inline-flex;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .segmented button {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    padding: 5px 10px;
+    font-size: 12px;
+    border-radius: 6px;
+  }
+  .segmented button.on {
+    background: var(--accent);
+    color: #06131f;
+  }
+
+  .toggles-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 14px;
+    align-items: center;
+  }
+  .chip-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .chip-toggle input {
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .chip-toggle.checked {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: var(--accent-dim);
+    color: var(--text);
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+  }
+  @media (max-width: 860px) {
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 11px 14px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .card-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  .step-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--accent-dim);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 800;
+  }
+  .step-badge.green {
+    background: var(--green-dim);
+    color: var(--green);
+  }
+  .card-body {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+  }
+  textarea, input[type="text"] {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.55;
+    resize: vertical;
+  }
+  textarea:focus, input[type="text"]:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+  textarea { min-height: 190px; }
+  .drop-zone {
+    border: 1px dashed var(--border-strong);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: rgba(11, 15, 23, 0.5);
+  }
+  .drop-zone.dragover {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+    color: var(--text);
+  }
+  .stats-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .stat-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mini-badge {
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .mini-badge.warn {
+    border-color: rgba(251, 191, 36, 0.4);
+    background: var(--amber-dim);
+    color: var(--amber);
+  }
+  .mini-badge.ok {
+    border-color: rgba(52, 211, 153, 0.4);
+    background: var(--green-dim);
+    color: var(--green);
+  }
+
+  .custom-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .custom-row input[type="text"] {
+    flex: 1;
+    min-width: 180px;
+    font-family: var(--sans);
+    padding: 7px 10px;
+  }
+
+  .vault-table-wrap {
+    max-height: 250px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  th {
+    position: sticky;
+    top: 0;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  tr:last-child td { border-bottom: none; }
+  .mono-cell {
+    font-family: var(--mono);
+    word-break: break-all;
+  }
+  .blurred {
+    filter: blur(5px);
+    user-select: none;
+    transition: filter 0.15s;
+  }
+  .blurred:hover { filter: blur(0); }
+  .cat-tag {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    color: var(--accent);
+  }
+  .cat-tag.secret { color: var(--red); border-color: rgba(248,113,113,0.4); }
+  .cat-tag.custom { color: var(--purple); border-color: rgba(167,139,250,0.4); }
+  .cat-tag.money { color: var(--amber); border-color: rgba(251,191,36,0.4); }
+  .empty-state {
+    padding: 22px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 18px;
+    right: 18px;
+    background: #111c2e;
+    color: var(--text);
+    border: 1px solid var(--accent);
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.45);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 0.2s, transform 0.2s;
+    z-index: 60;
+  }
+  .toast.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(5, 8, 15, 0.72);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 50;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    max-width: 480px;
+    width: 100%;
+    padding: 18px;
+  }
+  .modal h2 {
+    margin: 0 0 8px;
+    font-size: 16px;
+  }
+  .modal p {
+    margin: 0 0 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .hidden-file { display: none; }
+  .faq-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+  @media (max-width: 860px) { .faq-grid { grid-template-columns: 1fr; } }
+  .faq-item {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+  }
+  .faq-item h3 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .faq-item p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.55;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">PV</div>
+      <div>
+        <h1>PromptVault</h1>
+        <p>100% Local Reversible PII &amp; Secret Scrubber for ChatGPT, Claude &amp; Gemini</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <span class="pill safe"><span class="dot"></span>0 Bytes Uploaded · Offline</span>
+      <button type="button" id="btnExportVault" class="ghost">Export Map JSON</button>
+      <button type="button" id="btnImportVault" class="ghost">Import Map</button>
+      <input type="file" id="vaultFileInput" class="hidden-file" accept=".json">
+      <button type="button" id="btnWipeAll" class="danger">Wipe Memory</button>
+      <button type="button" id="btnInfo" class="ghost">Verify Privacy</button>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <div class="toolbar-group">
+      <span class="label-sm">Demo Presets</span>
+      <button type="button" id="presetContract">Client Contract &amp; Email</button>
+      <button type="button" id="presetMedical">Tax &amp; Medical Note</button>
+      <button type="button" id="presetLogs">Prod Log &amp; API Keys</button>
+    </div>
+    <div class="toolbar-group">
+      <span class="label-sm">Mask Mode</span>
+      <div class="segmented" role="group" aria-label="Masking style">
+        <button type="button" id="modeTag" class="on">Tags [EMAIL_1]</button>
+        <button type="button" id="modeAlias">Realistic Aliases</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toggles-bar" id="categoryBar">
+    <span class="label-sm">Auto-Detect</span>
+  </div>
+
+  <div class="grid-2">
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title"><span class="step-badge">1</span>Raw Input (Stays on Device)</div>
+        <div class="toolbar-group">
+          <button type="button" id="btnLoadTextFile" class="ghost">Load File</button>
+          <input type="file" id="rawFileInput" class="hidden-file" accept=".txt,.md,.csv,.json,.log,.eml">
+          <button type="button" id="btnClearInput" class="ghost">Clear</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="drop-zone" id="dropZone">
+          <span>Drop a .txt, .md, .csv, .json, .log, or .eml file here — or paste sensitive text below.</span>
+          <span id="rawCharCount">0 chars</span>
+        </div>
+        <textarea id="rawInput" placeholder="Paste sensitive email, contract, tax info, medical note, or server logs here..."></textarea>
+        <div class="custom-row">
+          <input type="text" id="customTermsInput" placeholder="Custom sensitive names/companies (comma-separated, e.g. Acme Corp, Sarah Jenkins, Project Orion)">
+          <button type="button" id="btnApplyCustom">Add Terms</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title"><span class="step-badge">2</span>Safe Prompt for AI</div>
+        <div class="toolbar-group">
+          <button type="button" id="btnCopySafe" class="primary">Copy Safe Prompt</button>
+          <button type="button" id="btnSimReply" class="ghost">Simulate AI Reply</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="stats-row">
+          <div class="stat-badges" id="scrubStats"></div>
+          <span id="safeCharCount">0 chars</span>
+        </div>
+        <textarea id="safeOutput" readonly placeholder="Your scrubbed, AI-safe prompt appears here automatically..."></textarea>
+        <div class="stats-row">
+          <span>Paste this into ChatGPT, Claude, or Gemini. The AI sees consistent placeholders without your real data.</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="grid-2">
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title"><span class="step-badge green">3</span>Paste AI Reply &rarr; 1-Click Restore</div>
+        <div class="toolbar-group">
+          <button type="button" id="btnClearReply" class="ghost">Clear</button>
+          <button type="button" id="btnCopyRestored" class="success">Copy Restored</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <textarea id="aiReplyInput" style="min-height: 115px;" placeholder="Paste the AI's response (with [EMAIL_1] or aliases) here to restore your real details locally..."></textarea>
+        <div class="stats-row">
+          <div class="stat-badges" id="restoreStats"></div>
+        </div>
+        <textarea id="restoredOutput" readonly style="min-height: 120px;" placeholder="Restored reply with your original names, emails, and figures appears here..."></textarea>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">Local Vault Mapping (<span id="vaultCount">0</span>)</div>
+        <div class="toolbar-group">
+          <button type="button" id="btnToggleBlur" class="ghost">Reveal Originals</button>
+          <button type="button" id="btnResetIgnored" class="ghost">Reset Ignored</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="vault-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>Original (Local Only)</th>
+                <th>AI Placeholder</th>
+                <th>Hits</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="vaultTableBody"></tbody>
+          </table>
+        </div>
+        <div class="stats-row">
+          <span>Hover any blurred original to peek, or click &times; to keep a specific value unmasked.</span>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section class="faq-grid" aria-label="Privacy and usage overview">
+    <div class="faq-item">
+      <h3>How does reversible masking work?</h3>
+      <p>PromptVault replaces emails, phones, IDs, API keys, amounts, and custom client names with consistent tags or realistic aliases in your browser, then swaps the AI reply back to your real values in 1 click.</p>
+    </div>
+    <div class="faq-item">
+      <h3>Does any text leave my device?</h3>
+      <p>No. This single-file app makes zero network requests and loads zero external scripts or trackers. Open DevTools &rarr; Network while pasting to verify 0 bytes are uploaded.</p>
+    </div>
+    <div class="faq-item">
+      <h3>Free &amp; local-first</h3>
+      <p>No account, no daily limit, and no server storage. Export a local mapping JSON if you want to continue a multi-day thread, or hit Wipe Memory when done.</p>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<div class="modal-backdrop" id="infoModal" role="dialog" aria-modal="true" aria-labelledby="infoTitle">
+  <div class="modal">
+    <h2 id="infoTitle">Zero-Network Privacy Guarantee</h2>
+    <p>PromptVault is a single self-contained HTML file with zero external scripts, zero analytics, and zero API calls. Open your browser DevTools Network tab while pasting sensitive data to verify 0 bytes leave your device.</p>
+    <p>All mapping tables live strictly in tab memory and disappear permanently when you click <strong>Wipe Memory</strong> or close the tab. Always review scrubbed output before pasting into any external AI tool.</p>
+    <div class="modal-actions">
+      <button type="button" id="btnCloseInfo" class="primary">Got it</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const CATEGORIES = [
+    { id: 'email', label: 'Emails', tag: 'EMAIL', enabled: true, badgeClass: '' },
+    { id: 'phone', label: 'Phones (US/Intl/KR)', tag: 'PHONE', enabled: true, badgeClass: '' },
+    { id: 'secret', label: 'API Keys & JWTs', tag: 'SECRET', enabled: true, badgeClass: 'secret' },
+    { id: 'govid', label: 'SSN / Gov IDs', tag: 'ID', enabled: true, badgeClass: 'secret' },
+    { id: 'card', label: 'Cards & IBAN', tag: 'ACCT', enabled: true, badgeClass: 'secret' },
+    { id: 'ip', label: 'IP Addresses', tag: 'IP', enabled: true, badgeClass: '' },
+    { id: 'money', label: 'Dollar/KRW Amounts', tag: 'AMOUNT', enabled: true, badgeClass: 'money' },
+    { id: 'custom', label: 'Custom Names/Terms', tag: 'ENTITY', enabled: true, badgeClass: 'custom' }
+  ];
+
+  const ALIAS_POOLS = {
+    email: ['alex.rivera@example.com', 'jordan.lee@sample.org', 'taylor.kim@demo.net', 'morgan.chen@example.org', 'casey.park@sample.com'],
+    phone: ['+1 (555) 014-2890', '+1 (555) 019-7341', '+1 (555) 012-8845', '+1 (555) 017-4022'],
+    secret: ['sk_demo_REDACTED_KEY_01', 'sk_demo_REDACTED_KEY_02', 'sk_demo_REDACTED_KEY_03', 'sk_demo_REDACTED_KEY_04'],
+    govid: ['000-00-1001', '000-00-2002', '000-00-3003'],
+    card: ['4000-0000-0000-1111', '4000-0000-0000-2222', 'DE00-DEMO-0000-0001'],
+    ip: ['192.0.2.10', '192.0.2.20', '198.51.100.42', '203.0.113.88'],
+    money: ['$10,000', '$25,000', '$50,000', '$75,000', '$120,000'],
+    custom: ['Northstar Corp', 'Alex Rivera', 'Project Atlas', 'Bluepine Partners', 'Jordan Lee', 'Summit Group']
+  };
+
+  const PRESETS = {
+    contract: {
+      custom: 'Meridian Logistics, Sarah Jenkins, Project Helios, David Cho',
+      text:
+        'Subject: Renewal Amendment — Meridian Logistics (Project Helios)\n\n' +
+        'Hi Sarah Jenkins,\n\n' +
+        'Please review the revised annual retainer of $148,500 for Meridian Logistics under Project Helios. ' +
+        'David Cho (david.cho@meridian-log.io, +1-415-892-4410) will countersign once wire routing ' +
+        'DE89 3704 0044 0532 0130 00 is confirmed.\n\n' +
+        'If there are redlines, email sarah.jenkins@meridian-log.io or call 010-4829-1193 before Friday.\n' +
+        'Late fee remains $4,200/month.',
+      simReply:
+        'Here is a concise revision you can send back:\n\n' +
+        'Hi {P0},\n\n' +
+        'Thank you for sending over the amendment for {P1} under {P2}. ' +
+        'We have reviewed the {P3} annual retainer and confirmed that {P4} ({P5}) is ready to sign once billing details ({P6}) are verified. ' +
+        'We will follow up at {P7} if any final clauses need adjustment.'
+    },
+    medical: {
+      custom: 'Minjun Park, Seoul National Clinic',
+      text:
+        'Personal Health & Tax Prep Note — Minjun Park\n' +
+        'SSN: 123-45-6789 | Resident ID: 900512-1234567\n' +
+        'Email: minjun.park90@gmail.com | Phone: 010-7731-9024\n' +
+        'Clinic: Seoul National Clinic\n' +
+        'Total 2026 out-of-pocket medical expense: 4,850,000원 (card 4532-8910-2231-9941).\n' +
+        'Question for AI: Organize these expenses into a checklist for year-end medical tax deduction without missing eligible receipts.',
+      simReply:
+        'Year-End Medical Tax Deduction Checklist for {P0}:\n' +
+        '1. Confirm total spend of {P1} billed via {P2} at {P3}.\n' +
+        '2. Verify identity records ({P4}, {P5}) match your clinic receipt summary.\n' +
+        '3. Have the clinic send itemized PDFs to {P6} before filing.'
+    },
+    logs: {
+      custom: 'PayFlow Prod, Elena Rostova',
+      text:
+        '[2026-12-27 14:22:09 UTC] ERROR PayFlow Prod auth-worker host=10.24.88.14 client_ip=203.112.45.91\n' +
+        'user=elena.rostova@payflow.dev owner="Elena Rostova"\n' +
+        'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfOTkyMSIsInJvbGUiOiJhZG1pbiJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c\n' +
+        'OPENAI_API_KEY=' + 'sk-' + 'proj-9aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789abcd\n' +
+        'AWS_ACCESS_KEY_ID=' + 'AKIA' + 'IOSFODNN7EXAMPLE\n' +
+        'STRIPE_SECRET=' + 'sk_' + 'live_51N9xYzAbCdEfGhIjKlMnOpQrStUvWxYz\n' +
+        'charge_failed amount=$19,400.00 card=4111-2222-3333-4444',
+      simReply:
+        'Root Cause Summary for {P0}:\n' +
+        '- Request from {P1} (user {P2}, owner {P3}) failed during token validation.\n' +
+        '- Rotate exposed credentials immediately: {P4}, {P5}, {P6}.\n' +
+        '- Retry the {P7} transaction only after key rotation.'
+    }
+  };
+
+  const state = {
+    mode: 'tag', // 'tag' | 'alias'
+    revealOriginals: false,
+    enabledCats: Object.create(null),
+    customTerms: [],
+    ignoredOriginals: Object.create(null),
+    entries: [], // [{ original, placeholder, category, count }]
+    lastPresetKey: 'contract'
+  };
+
+  CATEGORIES.forEach(function (c) {
+    state.enabledCats[c.id] = c.enabled;
+  });
+
+  const el = {
+    categoryBar: document.getElementById('categoryBar'),
+    rawInput: document.getElementById('rawInput'),
+    safeOutput: document.getElementById('safeOutput'),
+    aiReplyInput: document.getElementById('aiReplyInput'),
+    restoredOutput: document.getElementById('restoredOutput'),
+    customTermsInput: document.getElementById('customTermsInput'),
+    vaultTableBody: document.getElementById('vaultTableBody'),
+    vaultCount: document.getElementById('vaultCount'),
+    scrubStats: document.getElementById('scrubStats'),
+    restoreStats: document.getElementById('restoreStats'),
+    rawCharCount: document.getElementById('rawCharCount'),
+    safeCharCount: document.getElementById('safeCharCount'),
+    dropZone: document.getElementById('dropZone'),
+    rawFileInput: document.getElementById('rawFileInput'),
+    vaultFileInput: document.getElementById('vaultFileInput'),
+    btnToggleBlur: document.getElementById('btnToggleBlur'),
+    modeTag: document.getElementById('modeTag'),
+    modeAlias: document.getElementById('modeAlias'),
+    toast: document.getElementById('toast'),
+    infoModal: document.getElementById('infoModal')
+  };
+
+  let toastTimer = null;
+  function showToast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      el.toast.classList.remove('show');
+    }, 2200);
+  }
+
+  function copyText(text, label) {
+    if (!text) {
+      showToast('Nothing to copy yet.');
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast(label + ' copied.');
+      }).catch(function () {
+        fallbackCopy(text, label);
+      });
+    } else {
+      fallbackCopy(text, label);
+    }
+  }
+
+  function fallbackCopy(text, label) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast(label + ' copied.');
+    } catch (e) {
+      showToast('Copy failed — select and press Ctrl/Cmd+C.');
+    }
+    document.body.removeChild(ta);
+  }
+
+  function escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function parseCustomTerms(str) {
+    return str
+      .split(/[\n,]+/)
+      .map(function (s) { return s.trim(); })
+      .filter(function (s) { return s.length >= 2; })
+      .sort(function (a, b) { return b.length - a.length; });
+  }
+
+  function renderCategoryBar() {
+    while (el.categoryBar.children.length > 1) {
+      el.categoryBar.removeChild(el.categoryBar.lastChild);
+    }
+    CATEGORIES.forEach(function (cat) {
+      const label = document.createElement('label');
+      label.className = 'chip-toggle' + (state.enabledCats[cat.id] ? ' checked' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!state.enabledCats[cat.id];
+      cb.addEventListener('change', function () {
+        state.enabledCats[cat.id] = cb.checked;
+        label.className = 'chip-toggle' + (cb.checked ? ' checked' : '');
+        runScrub();
+      });
+      const span = document.createElement('span');
+      span.textContent = cat.label;
+      label.appendChild(cb);
+      label.appendChild(span);
+      el.categoryBar.appendChild(label);
+    });
+  }
+
+  function buildMatchers() {
+    const matchers = [];
+    if (state.enabledCats.secret) {
+      matchers.push({ cat: 'secret', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g });
+      matchers.push({ cat: 'secret', re: /\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g });
+    }
+    if (state.enabledCats.email) {
+      matchers.push({ cat: 'email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g });
+    }
+    if (state.enabledCats.card) {
+      matchers.push({ cat: 'card', re: /\b[A-Z]{2}\d{2}(?:[\s-]?[A-Z0-9]{4}){3,7}(?:[\s-]?[A-Z0-9]{1,4})?\b/g });
+      matchers.push({ cat: 'card', re: /\b(?:\d{4}[-\s]){3}\d{4}\b/g });
+    }
+    if (state.enabledCats.govid) {
+      matchers.push({ cat: 'govid', re: /\b\d{3}-\d{2}-\d{4}\b/g });
+      matchers.push({ cat: 'govid', re: /\b\d{6}-[1-4]\d{6}\b/g });
+    }
+    if (state.enabledCats.phone) {
+      matchers.push({ cat: 'phone', re: /\b01[016789]-\d{3,4}-\d{4}\b/g });
+      matchers.push({ cat: 'phone', re: /(?:\+\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b/g });
+    }
+    if (state.enabledCats.ip) {
+      matchers.push({ cat: 'ip', re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g });
+    }
+    if (state.enabledCats.money) {
+      matchers.push({ cat: 'money', re: /(?:\$|€|£|₩)\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?(?:[KMBkmb])?|\b\d{1,3}(?:,\d{3})+(?:원|만원|억원)\b/g });
+    }
+    if (state.enabledCats.custom && state.customTerms.length > 0) {
+      const pattern = state.customTerms.map(escapeRegex).join('|');
+      matchers.push({ cat: 'custom', re: new RegExp(pattern, 'gi') });
+    }
+    return matchers;
+  }
+
+  function makePlaceholder(catId, idx) {
+    const cat = CATEGORIES.find(function (c) { return c.id === catId; }) || { tag: 'PII' };
+    if (state.mode === 'alias') {
+      const pool = ALIAS_POOLS[catId] || [];
+      if (idx - 1 < pool.length) return pool[idx - 1];
+      return 'Alias_' + cat.tag + '_' + idx;
+    }
+    return '[' + cat.tag + '_' + idx + ']';
+  }
+
+  function runScrub() {
+    const raw = el.rawInput.value || '';
+    el.rawCharCount.textContent = raw.length.toLocaleString() + ' chars';
+
+    if (!raw) {
+      state.entries = [];
+      el.safeOutput.value = '';
+      el.safeCharCount.textContent = '0 chars';
+      renderScrubStats();
+      renderVaultTable();
+      runRestore();
+      return;
+    }
+
+    const matchers = buildMatchers();
+    const spans = [];
+
+    matchers.forEach(function (m, priority) {
+      m.re.lastIndex = 0;
+      let match;
+      while ((match = m.re.exec(raw)) !== null) {
+        const val = match[0];
+        if (!val) {
+          m.re.lastIndex++;
+          continue;
+        }
+        const normKey = m.cat === 'custom' ? val.toLowerCase() : val;
+        if (state.ignoredOriginals[normKey]) continue;
+        spans.push({
+          start: match.index,
+          end: match.index + val.length,
+          text: val,
+          normKey: normKey,
+          cat: m.cat,
+          priority: priority
+        });
+      }
+    });
+
+    spans.sort(function (a, b) {
+      if (a.start !== b.start) return a.start - b.start;
+      if (a.end !== b.end) return b.end - a.end;
+      return a.priority - b.priority;
+    });
+
+    const chosen = [];
+    let cursor = 0;
+    for (let i = 0; i < spans.length; i++) {
+      if (spans[i].start >= cursor) {
+        chosen.push(spans[i]);
+        cursor = spans[i].end;
+      }
+    }
+
+    const byKey = Object.create(null);
+    const catCounts = Object.create(null);
+    const usedPlaceholders = Object.create(null);
+    const entries = [];
+    let out = '';
+    let pos = 0;
+
+    chosen.forEach(function (sp) {
+      out += raw.slice(pos, sp.start);
+      let entry = byKey[sp.normKey];
+      if (!entry) {
+        let nextIdx = (catCounts[sp.cat] || 0) + 1;
+        let candidate = makePlaceholder(sp.cat, nextIdx);
+        while (raw.indexOf(candidate) !== -1 || usedPlaceholders[candidate]) {
+          nextIdx++;
+          candidate = makePlaceholder(sp.cat, nextIdx);
+        }
+        catCounts[sp.cat] = nextIdx;
+        usedPlaceholders[candidate] = true;
+        entry = {
+          original: sp.text,
+          normKey: sp.normKey,
+          placeholder: candidate,
+          category: sp.cat,
+          count: 0
+        };
+        byKey[sp.normKey] = entry;
+        entries.push(entry);
+      }
+      entry.count++;
+      out += entry.placeholder;
+      pos = sp.end;
+    });
+    out += raw.slice(pos);
+
+    state.entries = entries;
+    el.safeOutput.value = out;
+    el.safeCharCount.textContent = out.length.toLocaleString() + ' chars';
+
+    renderScrubStats();
+    renderVaultTable();
+    runRestore();
+  }
+
+  function renderScrubStats() {
+    while (el.scrubStats.firstChild) el.scrubStats.removeChild(el.scrubStats.firstChild);
+    const totalHits = state.entries.reduce(function (acc, e) { return acc + e.count; }, 0);
+    const b1 = document.createElement('span');
+    b1.className = 'mini-badge ' + (totalHits > 0 ? 'ok' : '');
+    b1.textContent = state.entries.length + ' unique · ' + totalHits + ' masked';
+    el.scrubStats.appendChild(b1);
+
+    const secretCount = state.entries.filter(function (e) {
+      return e.category === 'secret' || e.category === 'govid' || e.category === 'card';
+    }).length;
+    if (secretCount > 0) {
+      const b2 = document.createElement('span');
+      b2.className = 'mini-badge warn';
+      b2.textContent = secretCount + ' high-risk secrets caught';
+      el.scrubStats.appendChild(b2);
+    }
+  }
+
+  function renderVaultTable() {
+    el.vaultCount.textContent = String(state.entries.length);
+    while (el.vaultTableBody.firstChild) {
+      el.vaultTableBody.removeChild(el.vaultTableBody.firstChild);
+    }
+    if (state.entries.length === 0) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 5;
+      td.className = 'empty-state';
+      td.textContent = 'No sensitive items detected yet. Paste text or pick a demo preset above.';
+      tr.appendChild(td);
+      el.vaultTableBody.appendChild(tr);
+      return;
+    }
+
+    state.entries.forEach(function (entry) {
+      const tr = document.createElement('tr');
+      const catMeta = CATEGORIES.find(function (c) { return c.id === entry.category; }) || { tag: 'PII', badgeClass: '' };
+
+      const tdCat = document.createElement('td');
+      const tag = document.createElement('span');
+      tag.className = 'cat-tag ' + catMeta.badgeClass;
+      tag.textContent = catMeta.tag;
+      tdCat.appendChild(tag);
+
+      const tdOrig = document.createElement('td');
+      tdOrig.className = 'mono-cell' + (state.revealOriginals ? '' : ' blurred');
+      tdOrig.textContent = entry.original;
+
+      const tdMask = document.createElement('td');
+      tdMask.className = 'mono-cell';
+      tdMask.textContent = entry.placeholder;
+
+      const tdHits = document.createElement('td');
+      tdHits.textContent = String(entry.count);
+
+      const tdAct = document.createElement('td');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ghost';
+      btn.style.padding = '2px 7px';
+      btn.title = 'Unmask & ignore this value';
+      btn.textContent = '×';
+      btn.addEventListener('click', function () {
+        state.ignoredOriginals[entry.normKey] = true;
+        runScrub();
+        showToast('Unmasked "' + entry.original.slice(0, 24) + '"');
+      });
+      tdAct.appendChild(btn);
+
+      tr.appendChild(tdCat);
+      tr.appendChild(tdOrig);
+      tr.appendChild(tdMask);
+      tr.appendChild(tdHits);
+      tr.appendChild(tdAct);
+      el.vaultTableBody.appendChild(tr);
+    });
+  }
+
+  function runRestore() {
+    const reply = el.aiReplyInput.value || '';
+    while (el.restoreStats.firstChild) el.restoreStats.removeChild(el.restoreStats.firstChild);
+
+    if (!reply) {
+      el.restoredOutput.value = '';
+      const b = document.createElement('span');
+      b.className = 'mini-badge';
+      b.textContent = 'Waiting for AI reply';
+      el.restoreStats.appendChild(b);
+      return;
+    }
+
+    let restored = reply;
+    let totalRestored = 0;
+    const sorted = state.entries.slice().sort(function (a, b) {
+      return b.placeholder.length - a.placeholder.length;
+    });
+
+    sorted.forEach(function (entry) {
+      if (!entry.placeholder) return;
+      const re = new RegExp(escapeRegex(entry.placeholder), 'g');
+      const matches = restored.match(re);
+      if (matches && matches.length > 0) {
+        totalRestored += matches.length;
+        restored = restored.replace(re, function () { return entry.original; });
+      }
+    });
+
+    el.restoredOutput.value = restored;
+    const badge = document.createElement('span');
+    badge.className = 'mini-badge ' + (totalRestored > 0 ? 'ok' : 'warn');
+    badge.textContent = totalRestored > 0
+      ? totalRestored + ' placeholders restored to real values'
+      : '0 matching placeholders found in reply';
+    el.restoreStats.appendChild(badge);
+  }
+
+  function loadPreset(key) {
+    const p = PRESETS[key];
+    if (!p) return;
+    state.lastPresetKey = key;
+    state.ignoredOriginals = Object.create(null);
+    el.customTermsInput.value = p.custom;
+    state.customTerms = parseCustomTerms(p.custom);
+    el.rawInput.value = p.text;
+    el.aiReplyInput.value = '';
+    runScrub();
+    showToast('Loaded preset: ' + key);
+  }
+
+  function simulateReply() {
+    if (state.entries.length === 0) {
+      showToast('Scrub some text first.');
+      return;
+    }
+    const preset = PRESETS[state.lastPresetKey];
+    let tpl = preset ? preset.simReply : '';
+    if (!tpl || state.entries.length < 2) {
+      const sampleList = state.entries.slice(0, 4).map(function (e) { return e.placeholder; }).join(', ');
+      el.aiReplyInput.value = 'Draft summary referencing ' + sampleList + '. Please verify these items before sending.';
+    } else {
+      let filled = tpl;
+      for (let i = 0; i < 8; i++) {
+        const ph = state.entries[i] ? state.entries[i].placeholder : state.entries[0].placeholder;
+        filled = filled.split('{P' + i + '}').join(ph);
+      }
+      el.aiReplyInput.value = filled;
+    }
+    runRestore();
+    showToast('Simulated AI reply restored locally.');
+  }
+
+  function exportVaultJson() {
+    if (state.entries.length === 0) {
+      showToast('Vault is empty.');
+      return;
+    }
+    const payload = {
+      schema: 'promptvault/v1',
+      warning: 'PRIVATE LOCAL MAPPING — DO NOT UPLOAD TO AI',
+      mode: state.mode,
+      customTerms: state.customTerms,
+      entries: state.entries.map(function (e) {
+        return { original: e.original, placeholder: e.placeholder, category: e.category };
+      })
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'promptvault-map-local.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Downloaded local vault JSON.');
+  }
+
+  function importVaultJson(file) {
+    const reader = new FileReader();
+    reader.onload = function () {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        if (!parsed || !Array.isArray(parsed.entries)) {
+          showToast('Invalid vault JSON format.');
+          return;
+        }
+        state.entries = parsed.entries
+          .filter(function (e) { return e && typeof e.original === 'string' && typeof e.placeholder === 'string'; })
+          .map(function (e) {
+            return {
+              original: e.original,
+              normKey: e.original,
+              placeholder: e.placeholder,
+              category: typeof e.category === 'string' ? e.category : 'custom',
+              count: 1
+            };
+          });
+        if (Array.isArray(parsed.customTerms)) {
+          state.customTerms = parsed.customTerms.filter(function (t) { return typeof t === 'string'; });
+          el.customTermsInput.value = state.customTerms.join(', ');
+        }
+        renderScrubStats();
+        renderVaultTable();
+        runRestore();
+        showToast('Imported ' + state.entries.length + ' vault mappings.');
+      } catch (err) {
+        showToast('Could not parse JSON file.');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function readRawFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      el.rawInput.value = String(reader.result || '');
+      runScrub();
+      showToast('Loaded ' + file.name + ' locally.');
+    };
+    reader.readAsText(file);
+  }
+
+  // Event wiring
+  document.getElementById('presetContract').addEventListener('click', function () { loadPreset('contract'); });
+  document.getElementById('presetMedical').addEventListener('click', function () { loadPreset('medical'); });
+  document.getElementById('presetLogs').addEventListener('click', function () { loadPreset('logs'); });
+
+  el.modeTag.addEventListener('click', function () {
+    state.mode = 'tag';
+    el.modeTag.classList.add('on');
+    el.modeAlias.classList.remove('on');
+    runScrub();
+  });
+  el.modeAlias.addEventListener('click', function () {
+    state.mode = 'alias';
+    el.modeAlias.classList.add('on');
+    el.modeTag.classList.remove('on');
+    runScrub();
+  });
+
+  el.rawInput.addEventListener('input', runScrub);
+  el.aiReplyInput.addEventListener('input', runRestore);
+
+  document.getElementById('btnApplyCustom').addEventListener('click', function () {
+    state.customTerms = parseCustomTerms(el.customTermsInput.value);
+    runScrub();
+    showToast('Updated ' + state.customTerms.length + ' custom terms.');
+  });
+  el.customTermsInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      state.customTerms = parseCustomTerms(el.customTermsInput.value);
+      runScrub();
+      showToast('Updated ' + state.customTerms.length + ' custom terms.');
+    }
+  });
+
+  document.getElementById('btnCopySafe').addEventListener('click', function () {
+    copyText(el.safeOutput.value, 'Safe prompt');
+  });
+  document.getElementById('btnCopyRestored').addEventListener('click', function () {
+    copyText(el.restoredOutput.value, 'Restored reply');
+  });
+  document.getElementById('btnSimReply').addEventListener('click', simulateReply);
+
+  document.getElementById('btnClearInput').addEventListener('click', function () {
+    el.rawInput.value = '';
+    runScrub();
+  });
+  document.getElementById('btnClearReply').addEventListener('click', function () {
+    el.aiReplyInput.value = '';
+    runRestore();
+  });
+  document.getElementById('btnResetIgnored').addEventListener('click', function () {
+    state.ignoredOriginals = Object.create(null);
+    runScrub();
+    showToast('Restored all ignored items.');
+  });
+
+  el.btnToggleBlur.addEventListener('click', function () {
+    state.revealOriginals = !state.revealOriginals;
+    el.btnToggleBlur.textContent = state.revealOriginals ? 'Blur Originals' : 'Reveal Originals';
+    renderVaultTable();
+  });
+
+  document.getElementById('btnWipeAll').addEventListener('click', function () {
+    el.rawInput.value = '';
+    el.safeOutput.value = '';
+    el.aiReplyInput.value = '';
+    el.restoredOutput.value = '';
+    el.customTermsInput.value = '';
+    state.customTerms = [];
+    state.ignoredOriginals = Object.create(null);
+    state.entries = [];
+    runScrub();
+    showToast('All text and mappings wiped from memory.');
+  });
+
+  document.getElementById('btnExportVault').addEventListener('click', exportVaultJson);
+  document.getElementById('btnImportVault').addEventListener('click', function () {
+    el.vaultFileInput.value = '';
+    el.vaultFileInput.click();
+  });
+  el.vaultFileInput.addEventListener('change', function () {
+    if (el.vaultFileInput.files && el.vaultFileInput.files[0]) {
+      importVaultJson(el.vaultFileInput.files[0]);
+    }
+  });
+
+  document.getElementById('btnLoadTextFile').addEventListener('click', function () {
+    el.rawFileInput.value = '';
+    el.rawFileInput.click();
+  });
+  el.rawFileInput.addEventListener('change', function () {
+    if (el.rawFileInput.files && el.rawFileInput.files[0]) {
+      readRawFile(el.rawFileInput.files[0]);
+    }
+  });
+
+  el.dropZone.addEventListener('dragover', function (e) {
+    e.preventDefault();
+    el.dropZone.classList.add('dragover');
+  });
+  el.dropZone.addEventListener('dragleave', function () {
+    el.dropZone.classList.remove('dragover');
+  });
+  el.dropZone.addEventListener('drop', function (e) {
+    e.preventDefault();
+    el.dropZone.classList.remove('dragover');
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+      readRawFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  document.getElementById('btnInfo').addEventListener('click', function () {
+    el.infoModal.classList.add('open');
+  });
+  document.getElementById('btnCloseInfo').addEventListener('click', function () {
+    el.infoModal.classList.remove('open');
+  });
+  el.infoModal.addEventListener('click', function (e) {
+    if (e.target === el.infoModal) el.infoModal.classList.remove('open');
+  });
+
+  // Init with rich demo so app opens immediately usable
+  renderCategoryBar();
+  loadPreset('contract');
+})();
+</script>
+</body>
+</html>
