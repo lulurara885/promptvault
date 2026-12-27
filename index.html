@@ -126,6 +126,7 @@
     font-weight: 600;
     transition: background 0.15s, border-color 0.15s, transform 0.05s;
   }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
   button:hover {
     background: #222e47;
     border-color: var(--accent);
@@ -629,7 +630,8 @@
       <div class="card-body">
         <textarea id="aiReplyInput" spellcheck="false" autocomplete="off" style="min-height: 115px;" placeholder="Paste the AI's response (with [EMAIL_1] or aliases) here to restore your real details locally..."></textarea>
         <div class="stats-row">
-          <div class="stat-badges" id="restoreStats"></div>
+          <div class="stat-badges" id="restoreStats" aria-live="polite"></div>
+          <button type="button" id="btnUseMap" class="ghost" hidden>Restore with current map</button>
         </div>
         <textarea id="restoredOutput" spellcheck="false" autocomplete="off" readonly style="min-height: 120px;" placeholder="Restored reply with your original names, emails, and figures appears here..."></textarea>
       </div>
@@ -659,7 +661,7 @@
           </table>
         </div>
         <div class="stats-row">
-          <span>Hover any blurred original to peek, or click &times; to keep a specific value unmasked.</span>
+          <span>Hover any blurred original to peek, or click &times; to keep a specific value unmasked until the input changes.</span>
         </div>
       </div>
     </section>
@@ -774,6 +776,7 @@
     mode: 'tag', // 'tag' | 'alias'
     revealOriginals: false,
     imported: false,
+    replyNeedsReview: false,
     enabledCats: Object.create(null),
     customTerms: [],
     ignoredOriginals: Object.create(null),
@@ -796,6 +799,8 @@
     vaultCount: document.getElementById('vaultCount'),
     scrubStats: document.getElementById('scrubStats'),
     restoreStats: document.getElementById('restoreStats'),
+    useMap: document.getElementById('btnUseMap'),
+    copyRestored: document.getElementById('btnCopyRestored'),
     rawCharCount: document.getElementById('rawCharCount'),
     safeCharCount: document.getElementById('safeCharCount'),
     dropZone: document.getElementById('dropZone'),
@@ -842,8 +847,8 @@
     document.body.appendChild(ta);
     ta.select();
     try {
-      document.execCommand('copy');
-      showToast(label + ' copied.');
+      const copied = document.execCommand('copy');
+      showToast(copied ? label + ' copied.' : 'Copy failed — select and press Ctrl/Cmd+C.');
     } catch (e) {
       showToast('Copy failed — select and press Ctrl/Cmd+C.');
     }
@@ -875,7 +880,7 @@
       cb.addEventListener('change', function () {
         state.enabledCats[cat.id] = cb.checked;
         label.className = 'chip-toggle' + (cb.checked ? ' checked' : '');
-        runScrub();
+        if (!state.imported) runScrub();
       });
       const span = document.createElement('span');
       span.textContent = cat.label;
@@ -892,27 +897,31 @@
       matchers.push({ cat: 'secret', re: /\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9_]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,})(?!\w)/g });
     }
     if (state.enabledCats.email) {
-      matchers.push({ cat: 'email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g });
+      matchers.push({ cat: 'email', re: /\b[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g });
     }
     if (state.enabledCats.card) {
-      matchers.push({ cat: 'card', re: /\b[A-Z]{2}\d{2}(?:[\s-]?[A-Z0-9]{4}){3,7}(?:[\s-]?[A-Z0-9]{1,4})?\b/g });
-      matchers.push({ cat: 'card', re: /\b(?:(?:\d{4}[-\s]){3}\d{4}|\d{16})\b/g });
+      matchers.push({ cat: 'card', re: /\b[A-Z]{2}\d{2}(?:[ -]?[A-Z0-9]{4}){3,7}(?:[ -]?[A-Z0-9]{1,4})?\b/g });
+      matchers.push({ cat: 'card', re: /\b(?:(?:\d{4}[- ]){3}\d{4}|\d{16})\b/g });
     }
     if (state.enabledCats.govid) {
       matchers.push({ cat: 'govid', re: /\b\d{3}-\d{2}-\d{4}\b/g });
-      matchers.push({ cat: 'govid', re: /\b\d{6}-[1-4]\d{6}\b/g });
+      matchers.push({ cat: 'govid', re: /\b(?:\d{6}-[1-8]\d{6}|\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[1-8]\d{6})\b/g });
     }
     if (state.enabledCats.phone) {
-      matchers.push({ cat: 'phone', re: /(?:\+82[\s.-]?0?1[016789][\s.-]?\d{3,4}[\s.-]?\d{4})\b/g });
-      matchers.push({ cat: 'phone', re: /\b01[016789](?:[\s.-]?\d{3,4}[\s.-]?\d{4})\b/g });
+      // Korean area codes, VoIP and international +82 notation.
+      matchers.push({ cat: 'phone', re: /(?:\b0|\+82[ .-]?0?)(?:2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70)[ .-]?\d{3,4}[ .-]?\d{4}\b/g });
+      matchers.push({ cat: 'phone', re: /(?:\+82[ .-]?0?1[016789][ .-]?\d{3,4}[ .-]?\d{4})\b/g });
+      matchers.push({ cat: 'phone', re: /\b01[016789](?:[ .-]?\d{3,4}[ .-]?\d{4})\b/g });
       matchers.push({ cat: 'phone', re: /\+(?:[1-9]\d{7,14}|44[ .-]?\d{2}[ .-]?\d{4}[ .-]?\d{4})\b/g });
-      matchers.push({ cat: 'phone', re: /(?:\+\d{1,3}[ .-]?(?:\(\d{3}\)|\d{3})|\(\d{3}\)|\b\d{3})[ .-]\d{3}[ .-]\d{4}\b/g });
+      matchers.push({ cat: 'phone', re: /(?:\+\d{1,3}[ .-]?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])|\(\d{3}\)[ .-]?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b/g });
     }
     if (state.enabledCats.ip) {
       matchers.push({ cat: 'ip', re: /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g });
     }
     if (state.enabledCats.money) {
-      matchers.push({ cat: 'money', re: /(?:\$|€|£|₩)\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?:[KMBkmb]|[만억]?원)?|\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?:원|만원|억원)(?!\w)/g });
+      // Match compound Korean amounts as a unit, including an optional won sign.
+      matchers.push({ cat: 'money', re: /(?:₩ ?|\b)(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)? ?억 ?(?:\d{1,3}(?:,\d{3})+|\d+) ?(?:천만 ?|[천만] ?)?원/g });
+      matchers.push({ cat: 'money', re: /[$€£₩] ?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?:[KMBkmb]| ?(?:천만 ?|[천만억] ?)?원)?|\b(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)? ?(?:천만 ?|[천만억] ?)?원(?!\w)/g });
     }
     if (state.enabledCats.custom && state.customTerms.length > 0) {
       const pattern = state.customTerms.map(function (t) {
@@ -926,9 +935,9 @@
     return matchers;
   }
 
-  function makePlaceholder(catId, idx) {
+  function makePlaceholder(catId, idx, useTag) {
     const cat = CATEGORIES.find(function (c) { return c.id === catId; }) || { tag: 'PII' };
-    if (state.mode === 'alias') {
+    if (state.mode === 'alias' && !useTag) {
       const pool = ALIAS_POOLS[catId] || [];
       if (idx - 1 < pool.length) return pool[idx - 1];
       return '[Alias_' + cat.tag + '_' + idx + ']';
@@ -936,15 +945,26 @@
     return '[' + cat.tag + '_' + idx + ']';
   }
 
+  // Never silently apply a replacement map to a reply already on screen.
+  function replaceEntries(entries) {
+    if (el.aiReplyInput.value && state.entries.length) {
+      const changed = state.entries.length !== entries.length || entries.some((entry, i) =>
+        entry.placeholder !== state.entries[i].placeholder ||
+        entry.original !== state.entries[i].original);
+      if (changed) state.replyNeedsReview = true;
+    }
+    state.entries = entries;
+  }
+
   const promptHint = el.safeOutput.placeholder;
   function runScrub() {
-    state.imported = false;
+    setImported(false);
     el.safeOutput.placeholder = promptHint;
     const raw = el.rawInput.value || '';
     el.rawCharCount.textContent = raw.length.toLocaleString() + ' chars';
 
     if (!raw) {
-      state.entries = [];
+      replaceEntries([]);
       el.safeOutput.value = '';
       el.safeCharCount.textContent = '0 chars';
       renderScrubStats();
@@ -966,7 +986,6 @@
           continue;
         }
         const normKey = val;
-        if (state.ignoredOriginals[normKey]) continue;
         spans.push({
           start: match.index,
           end: match.index + val.length,
@@ -1002,23 +1021,41 @@
 
     const byKey = Object.create(null);
     const catCounts = Object.create(null);
-    const usedPlaceholders = Object.create(null);
+    // Reserve literal tags once instead of scanning the document for each value.
+    const reserved = new Set(raw.match(/\[(?:Alias_)?[A-Z]+_\d+\]/g) || []);
+    if (state.mode === 'alias') {
+      for (const pool of Object.values(ALIAS_POOLS)) {
+        for (const alias of pool) if (raw.includes(alias)) reserved.add(alias);
+      }
+    }
+    // A numeric CSV field immediately after an amount can extend a dollar alias.
+    // Use a delimited tag for every occurrence of that amount in this document.
+    const needsTag = new Set();
+    if (state.mode === 'alias') {
+      for (const sp of chosen) {
+        if (sp.cat === 'money' && /^(?:[.,]?\d)/.test(raw.slice(sp.end, sp.end + 2))) {
+          needsTag.add(sp.normKey);
+        }
+      }
+    }
     const entries = [];
     let out = '';
     let pos = 0;
 
     chosen.forEach(function (sp) {
+      // The unmask button refers to the final merged value.
+      if (state.ignoredOriginals[sp.normKey]) return;
       out += raw.slice(pos, sp.start);
       let entry = byKey[sp.normKey];
       if (!entry) {
         let nextIdx = (catCounts[sp.cat] || 0) + 1;
-        let candidate = makePlaceholder(sp.cat, nextIdx);
-        while (raw.indexOf(candidate) !== -1 || usedPlaceholders[candidate]) {
+        let candidate = makePlaceholder(sp.cat, nextIdx, needsTag.has(sp.normKey));
+        while (reserved.has(candidate)) {
           nextIdx++;
-          candidate = makePlaceholder(sp.cat, nextIdx);
+          candidate = makePlaceholder(sp.cat, nextIdx, needsTag.has(sp.normKey));
         }
         catCounts[sp.cat] = nextIdx;
-        usedPlaceholders[candidate] = true;
+        reserved.add(candidate);
         entry = {
           original: sp.text,
           normKey: sp.normKey,
@@ -1035,7 +1072,7 @@
     });
     out += raw.slice(pos);
 
-    state.entries = entries;
+    replaceEntries(entries);
     el.safeOutput.value = out;
     el.safeCharCount.textContent = out.length.toLocaleString() + ' chars';
 
@@ -1129,6 +1166,18 @@
     const reply = el.aiReplyInput.value || '';
     while (el.restoreStats.firstChild) el.restoreStats.removeChild(el.restoreStats.firstChild);
 
+    if (!reply) state.replyNeedsReview = false;
+    el.useMap.hidden = !state.replyNeedsReview || !state.entries.length;
+    el.copyRestored.disabled = state.replyNeedsReview || !reply;
+    if (state.replyNeedsReview) {
+      el.restoredOutput.value = '';
+      const warning = document.createElement('span');
+      warning.className = 'mini-badge warn';
+      warning.textContent = 'Map changed. Check the reply before restoring.';
+      el.restoreStats.appendChild(warning);
+      return;
+    }
+
     if (!reply) {
       el.restoredOutput.value = '';
       const b = document.createElement('span');
@@ -1146,7 +1195,13 @@
       .sort((a, b) => b.length - a.length)
       .map(function (token) {
         // Older exports used unbracketed numbered aliases.
-        return escapeRegex(token) + (/^Alias_[A-Z]+_\d+$/.test(token) ? '(?!\\d)' : '');
+        let pattern = escapeRegex(token);
+        if (/^Alias_[A-Z]+_\d+$/.test(token)) pattern += '(?!\\d)';
+        if (/^\d+\.\d+\.\d+\.\d+$/.test(token)) {
+          pattern = '(?<!\\d)' + pattern + '(?!\\d)';
+        }
+        if (/^\$[\d,]+$/.test(token)) pattern += '(?!\\d|[.,]\\d)';
+        return pattern;
       });
     // One pattern for all generated tags keeps large maps out of the regex.
     literals.push(/\[(?:Alias_)?[A-Z]+_\d+\]/.source);
@@ -1200,6 +1255,7 @@
       const sampleList = state.entries.slice(0, 4).map(e => e.placeholder).join(', ');
       reply = 'Draft summary referencing ' + sampleList + '. Please verify these items before sending.';
     }
+    state.replyNeedsReview = false;
     el.aiReplyInput.value = reply;
     runRestore();
     showToast('Simulated AI reply restored locally.');
@@ -1276,7 +1332,7 @@
             category: typeof e.category === 'string' ? e.category : 'custom', count: 0
           };
         });
-        state.entries = entries;
+        replaceEntries(entries);
         state.lastPresetKey = null;
         state.ignoredOriginals = Object.create(null);
         state.customTerms = Array.isArray(parsed.customTerms)
@@ -1285,7 +1341,7 @@
         el.customTermsInput.value = state.customTerms.join(', ');
         if (parsed.mode === 'alias' || parsed.mode === 'tag') setMode(parsed.mode);
         // A previous prompt has no connection to the imported reply map.
-        state.imported = true;
+        setImported(true);
         el.safeOutput.value = '';
         el.safeCharCount.textContent = '0 chars';
         el.safeOutput.placeholder = 'Imported map for replies only. Editing raw input will replace the map.';
@@ -1299,10 +1355,17 @@
     });
   }
 
+  // Exclusions are scoped to the exact input that the user reviewed.
+  function rawChanged() {
+    cancelPendingRead();
+    state.ignoredOriginals = Object.create(null);
+    runScrub();
+  }
+
   function readRawFile(file) {
     readFile(file, function (text) {
       el.rawInput.value = text;
-      runScrub();
+      rawChanged();
       showToast('Loaded ' + file.name + ' locally.');
     });
   }
@@ -1312,38 +1375,45 @@
   document.getElementById('presetMedical').addEventListener('click', function () { loadPreset('medical'); });
   document.getElementById('presetLogs').addEventListener('click', function () { loadPreset('logs'); });
 
+  function setImported(imported) {
+    state.imported = imported;
+    el.modeTag.disabled = el.modeAlias.disabled = imported;
+    document.getElementById('btnResetIgnored').disabled = imported;
+  }
+
   function setMode(mode) {
     state.mode = mode;
     el.modeTag.classList.toggle('on', mode === 'tag');
     el.modeAlias.classList.toggle('on', mode === 'alias');
   }
   el.modeTag.addEventListener('click', function () {
-    if (state.imported && state.mode === 'tag') return;
+    if (state.imported) return;
     setMode('tag');
     runScrub();
   });
   el.modeAlias.addEventListener('click', function () {
-    if (state.imported && state.mode === 'alias') return;
+    if (state.imported) return;
     setMode('alias');
     runScrub();
   });
 
-  el.rawInput.addEventListener('input', function () {
-    cancelPendingRead();
-    runScrub();
-  });
+  el.rawInput.addEventListener('input', rawChanged);
   el.aiReplyInput.addEventListener('input', runRestore);
+  el.useMap.addEventListener('click', function () {
+    state.replyNeedsReview = false;
+    runRestore();
+  });
 
   document.getElementById('btnApplyCustom').addEventListener('click', function () {
     state.customTerms = parseCustomTerms(el.customTermsInput.value);
-    runScrub();
+    if (!state.imported) runScrub();
     showToast('Updated ' + state.customTerms.length + ' custom terms.');
   });
   el.customTermsInput.addEventListener('keydown', function (e) {
     if (e.key === 'Enter') {
       e.preventDefault();
       state.customTerms = parseCustomTerms(el.customTermsInput.value);
-      runScrub();
+      if (!state.imported) runScrub();
       showToast('Updated ' + state.customTerms.length + ' custom terms.');
     }
   });
@@ -1357,15 +1427,15 @@
   document.getElementById('btnSimReply').addEventListener('click', simulateReply);
 
   document.getElementById('btnClearInput').addEventListener('click', function () {
-    cancelPendingRead();
     el.rawInput.value = '';
-    runScrub();
+    rawChanged();
   });
   document.getElementById('btnClearReply').addEventListener('click', function () {
     el.aiReplyInput.value = '';
     runRestore();
   });
   document.getElementById('btnResetIgnored').addEventListener('click', function () {
+    if (state.imported) return;
     state.ignoredOriginals = Object.create(null);
     runScrub();
     showToast('Restored all ignored items.');

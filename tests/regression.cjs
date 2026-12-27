@@ -164,3 +164,128 @@ test('imported reply map survives a click on the active mode', () => {
 test('US formats with and without a gap after the country code', () => {
   assert.equal(scrub('+1415-555-1234 and (212) 555-0100'), '[PHONE_1] and [PHONE_2]');
 });
+
+test('an old reply cannot silently switch recipients after a prompt edit', () => {
+  scrub('alice@example.org');
+  assert.equal(restore('To [EMAIL_1]'), 'To alice@example.org');
+  scrub('bob@example.org');
+  assert.equal(val('aiReplyInput'), 'To [EMAIL_1]');
+  assert.equal(val('restoredOutput'), '');
+  assert.equal(get('btnCopyRestored').disabled, true);
+  assert.equal(get('btnUseMap').hidden, false);
+  click('btnUseMap');
+  assert.equal(val('restoredOutput'), 'To bob@example.org');
+  assert.equal(get('btnUseMap').hidden, true);
+});
+
+test('unchanged mappings stay usable, clearing a stale reply re-enables restoration', () => {
+  scrub('a@example.org');
+  restore('To [EMAIL_1]');
+  scrub('Cc: a@example.org');
+  assert.equal(val('restoredOutput'), 'To a@example.org');
+  click('btnClearInput');
+  scrub('b@example.org');
+  assert.equal(val('restoredOutput'), '');
+  click('btnClearReply');
+  assert.equal(restore('Cc: [EMAIL_1]'), 'Cc: b@example.org');
+});
+
+test('importing a conflicting map pauses a previous reply', () => {
+  scrub('a@example.org');
+  restore('To [EMAIL_1]');
+  importMap([{placeholder:'[EMAIL_1]',original:'b@example.org'}]);
+  assert.equal(val('restoredOutput'), '');
+  click('btnUseMap');
+  assert.equal(val('restoredOutput'), 'To b@example.org');
+});
+
+test('editing detector preferences does not replace an imported map with demo data', () => {
+  click('presetMedical');
+  importMap([{placeholder:'[EMAIL_1]',original:'local@example.org'}]);
+  click('btnResetIgnored');
+  click('modeAlias');
+  click('btnApplyCustom');
+  assert.equal(restore('[EMAIL_1]'), 'local@example.org');
+  assert.equal(val('safeOutput'), '');
+});
+
+function unmaskFirst() {
+  get('vaultTableBody').firstChild.lastChild.firstChild.click();
+}
+
+for (const action of ['clear', 'edit', 'load']) {
+  test('unmasked values are scoped to one input: ' + action, () => {
+    const address = 'client@example.org';
+    scrub(address);
+    unmaskFirst();
+    assert.equal(val('safeOutput'), address);
+    if (action === 'clear') click('btnClearInput');
+    if (action === 'load') select('rawFileInput', address)();
+    else scrub('new: ' + address);
+    assert.ok(val('safeOutput').includes('[EMAIL_1]'));
+  });
+}
+
+test('unmask operates on the final merged span only', () => {
+  fill('customTermsInput', 'Client Jane');
+  click('btnApplyCustom');
+  scrub('Client Jane@example.org and Jane@example.org');
+  unmaskFirst();
+  assert.equal(val('safeOutput'), 'Client Jane@example.org and [EMAIL_1]');
+  click('btnResetIgnored');
+  assert.equal(val('safeOutput'), '[EMAIL_1] and [EMAIL_2]');
+});
+
+for (const [raw, masked] of [
+  ['서울 02-1234-5678 경기 031-1234-5678', '서울 [PHONE_1] 경기 [PHONE_2]'],
+  ['+82-2-123-4567 / 070-1234-5678', '[PHONE_1] / [PHONE_2]'],
+  ['(415)555-0123', '[PHONE_1]'],
+  ['9001011234567 / 990101-5123456', '[ID_1] / [ID_2]'],
+  ['15만 원, 15,000 원, 1억 2천만원', '[AMOUNT_1], [AMOUNT_2], [AMOUNT_3]'],
+  ["<o'connor@example.org>", '<[EMAIL_1]>'],
+  ['2024\n2025\n2026\n2027', '2024\n2025\n2026\n2027'],
+  ['010\n1234\n5678', '010\n1234\n5678']
+]) {
+  test('preserve text structure for ' + JSON.stringify(raw), () => {
+    assert.equal(scrub(raw), masked);
+    assert.equal(restore(masked), raw);
+  });
+}
+
+test('IP and amount aliases do not rewrite prefixes of unrelated numbers', () => {
+  click('modeAlias');
+  scrub('10.12.13.14 $750');
+  assert.equal(restore('192.0.2.100 vs 192.0.2.10:80, $10,000.50 vs $10,000'),
+    '192.0.2.100 vs 10.12.13.14:80, $10,000.50 vs $750');
+});
+
+test('3,000 distinct emails, literal tags and duplicates round-trip exactly', () => {
+  const lines = Array.from({length:3000}, (_, i) => 'user' + i + '@example.org');
+  const raw = ['[EMAIL_1]', '[EMAIL_3001]', ...lines, lines[0]].join('\n');
+  const masked = scrub(raw);
+  assert.ok(!masked.includes('@'));
+  assert.equal(restore(masked), raw);
+});
+
+test('a rejected legacy clipboard write does not show success', () => {
+  ctx.navigator = {};
+  document.execCommand = () => false;
+  Element.prototype.select = () => {};
+  scrub('test');
+  click('btnCopySafe');
+  assert.match(get('toast').textContent, /Copy failed/);
+});
+
+test('a following numeric CSV field is neither swallowed nor treated as an alias suffix', () => {
+  click('modeAlias');
+  const raw = '12,345원,100\n12,345원,ABC\n$120,2026\n$20.356';
+  const safe = scrub(raw);
+  assert.equal(safe, '[AMOUNT_1],100\n[AMOUNT_1],ABC\n[AMOUNT_2],2026\n$50,000');
+  assert.equal(restore(safe), raw);
+});
+
+test('compound won amounts include the leading hundred-million unit', () => {
+  const raw = '1억 3,000만 원과 ₩1억 5천만원';
+  assert.equal(scrub(raw), '[AMOUNT_1]과 [AMOUNT_2]');
+  assert.equal(restore(val('safeOutput')), raw);
+});
